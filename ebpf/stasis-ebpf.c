@@ -1383,6 +1383,25 @@ static int check_layout(struct stasis_cfg *cfg)
 	return 0;
 }
 
+/* Newer architectures (aarch64) have only the *at() forms: a missing legacy syscall is not a fault. */
+static int absent_legacy_syscall(const struct bpf_program *prog)
+{
+	static const char *const legacy[] = { "open", "unlink", "rename", "chmod", "chown", "link", "symlink", "mknod" };
+	const char *sec = bpf_program__section_name(prog);
+	const char *event = "tracepoint/syscalls/";
+	if (strncmp(sec, event, strlen(event)))
+		return 0;
+	event = sec + strlen(event); /* sys_enter_<name> or sys_exit_<name> */
+	const char *name = !strncmp(event, "sys_enter_", 10) ? event + 10 : !strncmp(event, "sys_exit_", 9) ? event + 9 : "";
+	for (unsigned i = 0; i < sizeof(legacy) / sizeof(legacy[0]); i++)
+		if (!strcmp(name, legacy[i])) {
+			char path[256];
+			snprintf(path, sizeof(path), "/sys/kernel/tracing/events/syscalls/%s", event);
+			return access(path, F_OK) && errno == ENOENT;
+		}
+	return 0;
+}
+
 static int is_essential(const char *name)
 {
 	static const char *const need[] = { "on_fork", "on_execve", "on_openat", "on_connect", "on_exit_group" };
@@ -1570,6 +1589,8 @@ int main(int argc, char **argv)
 	bpf_object__for_each_program(prog, obj) {
 		if (!strncmp(bpf_program__name(prog), "tls_", 4))
 			continue; /* uprobes: attached to a library below, not to a tracepoint */
+		if (absent_legacy_syscall(prog))
+			continue;
 		struct bpf_link *link = bpf_program__attach(prog);
 		if (link)
 			keep_link(link, bpf_program__name(prog));

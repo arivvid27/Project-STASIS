@@ -5,6 +5,7 @@ exercise the signed-license path (and its refusals) rather than the open fallbac
 switches it back off.
 """
 
+import os
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -81,3 +82,15 @@ def _keep_capabilities(monkeypatch):
     from core import privs
 
     monkeypatch.setattr(privs, "drop_helper_caps", lambda: [])
+
+
+def pytest_terminal_summary(terminalreporter):
+    """On GitHub Actions, name each failure in an annotation: readable without downloading the job log."""
+    if not os.environ.get("GITHUB_ACTIONS"):
+        return
+    for report in terminalreporter.stats.get("failed", []) + terminalreporter.stats.get("error", []):
+        crash = getattr(report.longrepr, "reprcrash", None)
+        detail = (crash.message if crash else str(report.longrepr))[:900]
+        detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        terminalreporter.write_line(f"\n::error title={report.nodeid.replace(',', ';')}::{detail}")
+
