@@ -1,22 +1,22 @@
-# CASSANDRA as a node-level DaemonSet (one per node), in the style of Falco and Tetragon but without a
+# Stasis as a node-level DaemonSet (one per node), in the style of Falco and Tetragon but without a
 # privileged container: hostPID, four explicit capabilities, no host network, read-only root filesystem.
 #
 #   kubectl apply -k deploy/kubernetes          # namespace, config, daemonset
-#   kubectl -n cassandra-system create secret generic cassandra-secrets --from-file=license.json=./license.json
-#   kubectl -n cassandra-system rollout status ds/cassandra
-#   kubectl -n cassandra-system logs ds/cassandra -f          # JSON events
+#   kubectl -n stasis-system create secret generic stasis-secrets --from-file=license.json=./license.json
+#   kubectl -n stasis-system rollout status ds/stasis
+#   kubectl -n stasis-system logs ds/stasis -f          # JSON events
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: cassandra
-  namespace: cassandra-system
+  name: stasis
+  namespace: stasis-system
   labels:
-    app.kubernetes.io/name: cassandra
+    app.kubernetes.io/name: stasis
     app.kubernetes.io/component: node-agent
 spec:
   selector:
     matchLabels:
-      app.kubernetes.io/name: cassandra
+      app.kubernetes.io/name: stasis
   updateStrategy:
     type: RollingUpdate
     rollingUpdate:
@@ -24,16 +24,16 @@ spec:
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: cassandra
+        app.kubernetes.io/name: stasis
         app.kubernetes.io/component: node-agent
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "9464"
         prometheus.io/path: /metrics
     spec:
-      serviceAccountName: cassandra
+      serviceAccountName: stasis
       automountServiceAccountToken: false
-      priorityClassName: cassandra-node-agent
+      priorityClassName: stasis-node-agent
       hostPID: true            # see (and signal) every process on the node, including other pods'
       hostNetwork: false
       hostIPC: false
@@ -60,9 +60,9 @@ spec:
         # Copies the (public) vault descriptor into place so incidents are encrypted. Skipped when the Secret
         # has no vault.json, and it never overwrites an existing one.
         - name: vault-descriptor
-          image: cassandra:latest
+          image: stasis:latest
           imagePullPolicy: IfNotPresent
-          command: ["/bin/sh", "-c", "mkdir -p /var/lib/cassandra/vault && [ -f /secrets/vault.json ] && [ ! -e /var/lib/cassandra/vault/.vault.json ] && install -m 0600 /secrets/vault.json /var/lib/cassandra/vault/.vault.json; exit 0"]
+          command: ["/bin/sh", "-c", "mkdir -p /var/lib/stasis/vault && [ -f /secrets/vault.json ] && [ ! -e /var/lib/stasis/vault/.vault.json ] && install -m 0600 /secrets/vault.json /var/lib/stasis/vault/.vault.json; exit 0"]
           securityContext:
             privileged: false
             allowPrivilegeEscalation: false
@@ -71,29 +71,29 @@ spec:
             capabilities:
               drop: ["ALL"]
           volumeMounts:
-            - { name: data, mountPath: /var/lib/cassandra }
+            - { name: data, mountPath: /var/lib/stasis }
             - { name: vault-secret, mountPath: /secrets, readOnly: true }
       containers:
-        - name: cassandra
-          image: cassandra:latest            # build and push your own: docker build -f deploy/docker/Dockerfile .
+        - name: stasis
+          image: stasis:latest            # build and push your own: docker build -f deploy/docker/Dockerfile .
           imagePullPolicy: IfNotPresent
           args: ["--auto-discover", "--ebpf"]
           envFrom:
             - configMapRef:
-                name: cassandra-config
+                name: stasis-config
           env:
-            - name: CASSANDRA_EXPORT_WEBHOOK_TOKEN
+            - name: STASIS_EXPORT_WEBHOOK_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: cassandra-secrets
-                  key: CASSANDRA_EXPORT_WEBHOOK_TOKEN
+                  name: stasis-secrets
+                  key: STASIS_EXPORT_WEBHOOK_TOKEN
                   optional: true
-            - name: CASSANDRA_NODE_NAME
+            - name: STASIS_NODE_NAME
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
-            - name: CASSANDRA_LICENSE
-              value: /etc/cassandra/license.json
+            - name: STASIS_LICENSE
+              value: /etc/stasis/license.json
           ports:
             - name: metrics
               containerPort: 9464
@@ -107,22 +107,22 @@ spec:
             capabilities:
               drop: ["ALL"]
               add:
-                - BPF          # cassandra-ebpf: load and use the probes
-                - PERFMON      # cassandra-ebpf: attach them to tracepoints
+                - BPF          # stasis-ebpf: load and use the probes
+                - PERFMON      # stasis-ebpf: attach them to tracepoints
                 - KILL         # freeze / resume / terminate agents
                 - SYS_PTRACE   # read other processes' /proc for the incident snapshot
             seccompProfile:
               type: RuntimeDefault
           livenessProbe:
             exec:
-              command: ["/opt/cassandra/cassandra", "--healthcheck"]
+              command: ["/opt/stasis/stasis", "--healthcheck"]
             initialDelaySeconds: 30
             periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 3
           readinessProbe:
             exec:
-              command: ["/opt/cassandra/cassandra", "--healthcheck"]
+              command: ["/opt/stasis/stasis", "--healthcheck"]
             initialDelaySeconds: 10
             periodSeconds: 15
             timeoutSeconds: 5
@@ -134,16 +134,16 @@ spec:
               cpu: "1"
               memory: 512Mi
           volumeMounts:
-            - { name: data, mountPath: /var/lib/cassandra }                      # quarantine vault + state, on the node
+            - { name: data, mountPath: /var/lib/stasis }                      # quarantine vault + state, on the node
             - { name: btf, mountPath: /sys/kernel/btf, readOnly: true }
             - { name: cgroup, mountPath: /sys/fs/cgroup, readOnly: true }
             - { name: tracefs, mountPath: /sys/kernel/tracing, readOnly: true }
-            - { name: secrets, mountPath: /etc/cassandra, readOnly: true }
+            - { name: secrets, mountPath: /etc/stasis, readOnly: true }
             - { name: tmp, mountPath: /tmp }
       volumes:
         - name: data
           hostPath:
-            path: /var/lib/cassandra
+            path: /var/lib/stasis
             type: DirectoryOrCreate
         - name: btf
           hostPath:
@@ -159,14 +159,14 @@ spec:
             type: Directory
         - name: secrets            # license.json
           secret:
-            secretName: cassandra-secrets
+            secretName: stasis-secrets
             optional: true
             defaultMode: 0400
             items:
               - { key: license.json, path: license.json }
         - name: vault-secret       # vault.json (optional), used once by the init container
           secret:
-            secretName: cassandra-secrets
+            secretName: stasis-secrets
             optional: true
             defaultMode: 0400
             items:
@@ -179,22 +179,22 @@ spec:
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: cassandra
-  namespace: cassandra-system
+  name: stasis
+  namespace: stasis-system
 automountServiceAccountToken: false
 ---
 # Optional: a headless Service so Prometheus' kubernetes_sd (or a ServiceMonitor) can discover every node's /metrics.
 apiVersion: v1
 kind: Service
 metadata:
-  name: cassandra-metrics
-  namespace: cassandra-system
+  name: stasis-metrics
+  namespace: stasis-system
   labels:
-    app.kubernetes.io/name: cassandra
+    app.kubernetes.io/name: stasis
 spec:
   clusterIP: None
   selector:
-    app.kubernetes.io/name: cassandra
+    app.kubernetes.io/name: stasis
   ports:
     - name: metrics
       port: 9464

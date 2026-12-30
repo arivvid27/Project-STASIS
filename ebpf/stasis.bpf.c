@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * CASSANDRA kernel telemetry: what a guarded agent really does.
+ * Stasis kernel telemetry: what a guarded agent really does.
  *
  * Only syscall tracepoints plus sched_process_fork are used, so no vmlinux.h is needed and
  * the programs are portable across kernels >= 5.8 (ring buffer). Events are emitted only for
@@ -14,7 +14,7 @@
 #include <bpf/bpf_endian.h>
 #include <bpf/bpf_tracing.h>
 
-#include "cassandra_event.h"
+#include "stasis_event.h"
 
 #define AF_UNIX 1
 #define AF_INET 2
@@ -60,7 +60,7 @@ struct {
 } stats SEC(".maps");
 
 /* ctl[CTL_PAYLOAD]: inspect write()/send payloads for DNS queries and TLS SNI (the loader sets it; "payload off"
- * clears it). ctl[CTL_HARD]: cassandra-hard.bpf.o is attached, so the open and connect probes below stand down
+ * clears it). ctl[CTL_HARD]: stasis-hard.bpf.o is attached, so the open and connect probes below stand down
  * (it sees the same calls with kernel-resolved arguments). ctl[CTL_ENFORCE] belongs to the hard object. */
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
@@ -69,7 +69,7 @@ struct {
 	__type(value, u32);
 } ctl SEC(".maps");
 
-#include "cassandra_loss.h"
+#include "stasis_loss.h"
 
 /* Per-CPU scratch for payload parsing: the buffer, then the DNS name being assembled. */
 #define SCRATCH_LEN 512
@@ -115,7 +115,7 @@ struct sys_enter_ctx {
 
 /* The sched_process_fork record changed layout between kernels (comm was char[16], now a
  * __data_loc); the loader reads the real offset from tracefs and passes it in. */
-const volatile struct cass_cfg cfg = {};
+const volatile struct stasis_cfg cfg = {};
 
 static __always_inline void bump(u32 which)
 {
@@ -176,7 +176,7 @@ static __always_inline int node_type_ok(u16 type)
 	       type == EV_CONNECT || type == EV_CHROOT || type == EV_SETGID || type == EV_CAPSET || type == EV_KEXEC;
 }
 
-static __always_inline void fill_hdr(struct cass_hdr *h, u16 type, u32 pid, u32 tid, u32 root)
+static __always_inline void fill_hdr(struct stasis_hdr *h, u16 type, u32 pid, u32 tid, u32 root)
 {
 	h->ts_ns = bpf_ktime_get_ns();
 	h->cgroup_id = bpf_get_current_cgroup_id();
@@ -196,7 +196,7 @@ static __always_inline int hard_active(void)
 }
 
 /* `cls` (CLS_*) says how a lost event is weighed: critical events are always emitted, others can be shed. */
-static __always_inline struct cass_event *begin(u16 type, u32 *pid_out, int cls)
+static __always_inline struct stasis_event *begin(u16 type, u32 *pid_out, int cls)
 {
 	u32 pid, tid, root;
 	if (!resolve_any(&pid, &tid, &root))
@@ -212,7 +212,7 @@ static __always_inline struct cass_event *begin(u16 type, u32 *pid_out, int cls)
 			return 0;
 		}
 	}
-	struct cass_event *e = bpf_ringbuf_reserve(&rb, sizeof(*e), 0);
+	struct stasis_event *e = bpf_ringbuf_reserve(&rb, sizeof(*e), 0);
 	if (!e) {
 		if (root)
 			RING_FULL(root);
@@ -227,13 +227,13 @@ static __always_inline struct cass_event *begin(u16 type, u32 *pid_out, int cls)
 	return e;
 }
 
-static __always_inline void finish(struct cass_event *e)
+static __always_inline void finish(struct stasis_event *e)
 {
 	bpf_ringbuf_submit(e, 0);
 	bump(STAT_EMITTED);
 }
 
-static __always_inline void read_sockaddr(struct cass_event *e, const void *uaddr, u32 len)
+static __always_inline void read_sockaddr(struct stasis_event *e, const void *uaddr, u32 len)
 {
 	u16 family = 0;
 	if (!uaddr || len < 2 || bpf_probe_read_user(&family, sizeof(family), uaddr))
@@ -281,7 +281,7 @@ int on_fork(void *ctx)
 	bpf_map_update_elem(&gtracked, &child_global, &root, BPF_ANY); /* tracking never depends on the event below */
 	if (!admit(root, CLS_NORMAL))
 		return 0; /* the fork event is informational: shed it under pressure */
-	struct cass_event *e = bpf_ringbuf_reserve(&rb, sizeof(*e), 0);
+	struct stasis_event *e = bpf_ringbuf_reserve(&rb, sizeof(*e), 0);
 	if (!e) {
 		RING_FULL(root);
 		return 0;
@@ -299,7 +299,7 @@ int on_exit_group(struct sys_enter_ctx *ctx)
 {
 	u32 global = bpf_get_current_pid_tgid() >> 32;
 	u32 pid = 0;
-	struct cass_event *e = begin(EV_EXIT, &pid, CLS_CRITICAL);
+	struct stasis_event *e = begin(EV_EXIT, &pid, CLS_CRITICAL);
 	if (e) {
 		e->h.a0 = ctx->args[0];
 		finish(e);
@@ -316,7 +316,7 @@ static __always_inline int do_exec(const char *filename, const char *const *argv
 		return 0;
 	if (!root && !node_admit())
 		return 0; /* node-wide mode: every exec on the host is reported, until the buffer is under pressure */
-	struct cass_exec_event *e = bpf_ringbuf_reserve(&rb, sizeof(*e), 0);
+	struct stasis_exec_event *e = bpf_ringbuf_reserve(&rb, sizeof(*e), 0);
 	if (!e) {
 		if (root)
 			RING_FULL(root);
@@ -334,9 +334,9 @@ static __always_inline int do_exec(const char *filename, const char *const *argv
 		const char *arg = 0;
 		if (bpf_probe_read_user(&arg, sizeof(arg), &argv[i]) || !arg)
 			break;
-		if (off > CASS_ARGV_LEN - CASS_ARG_CHUNK)
+		if (off > STASIS_ARGV_LEN - STASIS_ARG_CHUNK)
 			break;
-		long n = bpf_probe_read_user_str(&e->argv[off], CASS_ARG_CHUNK, arg);
+		long n = bpf_probe_read_user_str(&e->argv[off], STASIS_ARG_CHUNK, arg);
 		if (n <= 0)
 			break;
 		off += n; /* includes the NUL separator */
@@ -372,14 +372,14 @@ struct {
 	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, 4096);
 	__type(key, u64);
-	__type(value, struct cass_event);
+	__type(value, struct stasis_event);
 } pending_open SEC(".maps");
 
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
 	__uint(max_entries, 1);
 	__type(key, u32);
-	__type(value, struct cass_event);
+	__type(value, struct stasis_event);
 } open_scratch SEC(".maps");
 
 static __always_inline int benign_path(const char *p);
@@ -387,7 +387,7 @@ static __always_inline int benign_path(const char *p);
 static __always_inline int park_open(const char *filename, long flags, long mode)
 {
 	u32 zero = 0, pid, tid, root;
-	struct cass_event *e = bpf_map_lookup_elem(&open_scratch, &zero);
+	struct stasis_event *e = bpf_map_lookup_elem(&open_scratch, &zero);
 	if (!e || !resolve(&pid, &tid, &root))
 		return 0;
 	__builtin_memset(&e->h, 0, sizeof(e->h));
@@ -410,7 +410,7 @@ static __always_inline int do_open(const char *filename, long flags, long mode)
 	if (hard_active())
 		return park_open(filename, flags, mode);
 	int cls = (flags & O_ACCMODE) == 0 && !(flags & (O_CREAT | O_TRUNC)) ? CLS_BULK : CLS_NORMAL;
-	struct cass_event *e = begin(EV_OPEN, 0, cls);
+	struct stasis_event *e = begin(EV_OPEN, 0, cls);
 	if (!e)
 		return 0;
 	bpf_probe_read_user_str(e->s1, sizeof(e->s1), filename);
@@ -456,7 +456,7 @@ struct sys_exit_ctx {
 static __always_inline int open_exit(long ret)
 {
 	u64 id = bpf_get_current_pid_tgid();
-	struct cass_event *e = bpf_map_lookup_elem(&pending_open, &id);
+	struct stasis_event *e = bpf_map_lookup_elem(&pending_open, &id);
 	if (!e)
 		return 0;
 	/* Only now is the event actually emitted (the hard hook claims the successful ones), so this is where a
@@ -468,7 +468,7 @@ static __always_inline int open_exit(long ret)
 		return 0;
 	}
 	if (ret < 0) { /* failed: report the attempt */
-		struct cass_event *out = bpf_ringbuf_reserve(&rb, sizeof(*out), 0);
+		struct stasis_event *out = bpf_ringbuf_reserve(&rb, sizeof(*out), 0);
 		if (out) {
 			__builtin_memcpy(out, e, sizeof(*out));
 			out->h.port = (u16)(-ret);
@@ -481,7 +481,7 @@ static __always_inline int open_exit(long ret)
 	/* ret >= 0 with the event still parked: the hard hook was not there to claim it (not attached
 	 * for this call, e.g. a path it did not handle). Report it as an ordinary open. */
 	else {
-		struct cass_event *out = bpf_ringbuf_reserve(&rb, sizeof(*out), 0);
+		struct stasis_event *out = bpf_ringbuf_reserve(&rb, sizeof(*out), 0);
 		if (out) {
 			__builtin_memcpy(out, e, sizeof(*out));
 			out->h.pad = 0;
@@ -506,7 +506,7 @@ int on_openat2_exit(struct sys_exit_ctx *ctx) { return open_exit(ctx->ret); }
 
 static __always_inline int one_path(u16 type, const char *path, long a0)
 {
-	struct cass_event *e = begin(type, 0, CLS_NORMAL);
+	struct stasis_event *e = begin(type, 0, CLS_NORMAL);
 	if (!e)
 		return 0;
 	bpf_probe_read_user_str(e->s1, sizeof(e->s1), path);
@@ -529,7 +529,7 @@ int on_fchmodat(struct sys_enter_ctx *ctx) { return one_path(EV_CHMOD, (const ch
 
 static __always_inline int two_paths(u16 type, const char *a, const char *b)
 {
-	struct cass_event *e = begin(type, 0, CLS_NORMAL);
+	struct stasis_event *e = begin(type, 0, CLS_NORMAL);
 	if (!e)
 		return 0;
 	bpf_probe_read_user_str(e->s1, sizeof(e->s1), a);
@@ -551,7 +551,7 @@ int on_renameat2(struct sys_enter_ctx *ctx) { return two_paths(EV_RENAME, (const
 
 static __always_inline int sock_event(u16 type, const void *uaddr, u32 len, long a0)
 {
-	struct cass_event *e = begin(type, 0, type == EV_CONNECT ? CLS_CRITICAL : CLS_NORMAL);
+	struct stasis_event *e = begin(type, 0, type == EV_CONNECT ? CLS_CRITICAL : CLS_NORMAL);
 	if (!e)
 		return 0;
 	read_sockaddr(e, uaddr, len);
@@ -635,7 +635,7 @@ static __always_inline void emit_name(u16 type, u32 pid, u32 tid, u32 root, cons
 		loss_note(root, 0);
 		return;
 	}
-	struct cass_event *e = bpf_ringbuf_reserve(&rb, sizeof(*e), 0);
+	struct stasis_event *e = bpf_ringbuf_reserve(&rb, sizeof(*e), 0);
 	if (!e) {
 		RING_FULL(root);
 		return;
@@ -643,11 +643,13 @@ static __always_inline void emit_name(u16 type, u32 pid, u32 tid, u32 root, cons
 	__builtin_memset(&e->h, 0, sizeof(e->h));
 	e->s2[0] = 0;
 	fill_hdr(&e->h, type, pid, tid, root);
-	len &= 0xff;
+	u64 n = len;
+	asm volatile("%[n] &= 255;" : [n] "+r"(n)); /* in assembly: clang 14 masks one copy and passes another */
+	len = n;
 	if (from_scratch_b)
-		bpf_probe_read_kernel(e->s1, len, name);
+		bpf_probe_read_kernel(e->s1, n, name);
 	else
-		bpf_probe_read_kernel(e->s1, CASS_PATH_LEN, name);
+		bpf_probe_read_kernel(e->s1, STASIS_PATH_LEN, name);
 	e->s1[len & 0xff] = 0;
 	e->h.a0 = len;
 	finish(e);
@@ -770,7 +772,7 @@ static __always_inline int tls_event(u16 type, long bytes)
 		loss_note(root, 0);
 		return 0;
 	}
-	struct cass_event *e = bpf_ringbuf_reserve(&rb, sizeof(*e), 0);
+	struct stasis_event *e = bpf_ringbuf_reserve(&rb, sizeof(*e), 0);
 	if (!e) {
 		RING_FULL(root);
 		return 0;
@@ -817,7 +819,7 @@ int tls_write(struct pt_regs *ctx) { return tls_event(EV_TLS_WRITE, PT_REGS_PARM
 
 static __always_inline int num_event(u16 type, long a0, long a1)
 {
-	struct cass_event *e = begin(type, 0, CLS_CRITICAL);
+	struct stasis_event *e = begin(type, 0, CLS_CRITICAL);
 	if (!e)
 		return 0;
 	e->h.a0 = a0;
@@ -922,7 +924,7 @@ int on_chroot(struct sys_enter_ctx *ctx) { return one_path(EV_CHROOT, (const cha
 SEC("tracepoint/syscalls/sys_enter_pivot_root")
 int on_pivot_root(struct sys_enter_ctx *ctx)
 {
-	struct cass_event *e = begin(EV_CHROOT, 0, CLS_CRITICAL);
+	struct stasis_event *e = begin(EV_CHROOT, 0, CLS_CRITICAL);
 	if (!e)
 		return 0;
 	bpf_probe_read_user_str(e->s1, sizeof(e->s1), (const char *)ctx->args[0]);

@@ -1,4 +1,4 @@
-"""Every way CASSANDRA uses eBPF, exercised against the real kernel.
+"""Every way Stasis uses eBPF, exercised against the real kernel.
 
 ``test_every_probe_has_a_workload_step`` runs anywhere. The rest need the built helper and root
 (or passwordless ``sudo -n``) and skip otherwise:
@@ -26,7 +26,7 @@ WORKLOAD = ROOT / "tests" / "ebpf_workload.py"
 sys.path.insert(0, str(WORKLOAD.parent))
 import ebpf_workload  # noqa: E402
 
-# Probe (syscall) -> the workload step that reaches it. A new SEC() in cassandra.bpf.c with no entry
+# Probe (syscall) -> the workload step that reaches it. A new SEC() in stasis.bpf.c with no entry
 # here fails the first test, so a probe can never be added without a way to trigger it.
 PROBE_STEP = {
     "execve": "exec", "execveat": "execveat", "open": "open", "openat": "open", "openat2": "openat2",
@@ -65,9 +65,9 @@ STEP_EV = {
 
 
 def test_every_probe_has_a_workload_step(tmp_path):
-    source = (ROOT / "ebpf" / "cassandra.bpf.c").read_text()
+    source = (ROOT / "ebpf" / "stasis.bpf.c").read_text()
     probes = set(re.findall(r'SEC\("tracepoint/syscalls/sys_enter_(\w+)"\)', source)) - {"exit_group"} - NO_STEP  # bookkeeping only; kexec is never called
-    assert probes, "no probes found in cassandra.bpf.c"
+    assert probes, "no probes found in stasis.bpf.c"
     assert probes <= set(PROBE_STEP), f"probes without a workload step: {sorted(probes - set(PROBE_STEP))}"
     steps = ebpf_workload.build(tmp_path)
     if ebpf_workload.NR:  # x86_64 / aarch64 have the exotic syscalls
@@ -217,7 +217,7 @@ def _facts(pid):
 
 def _investigate(c, proc, watch):
     """A tracked pid produced no kernel events. Probe the live system before it is torn down."""
-    notes = [f"before: {_diag(c, proc.pid)}", "processes:\n" + _ps(r"cassandra-ebpf|sudo "), _facts(proc.pid)]
+    notes = [f"before: {_diag(c, proc.pid)}", "processes:\n" + _ps(r"stasis-ebpf|sudo "), _facts(proc.pid)]
     c.track(proc.pid)  # experiment 1: is the tracking entry simply gone? tell the helper again
     deadline = time.monotonic() + 4
     while not watch.raw and time.monotonic() < deadline:
@@ -347,7 +347,7 @@ def test_cgroup_tracking_attributes_a_foreign_process(collector, tmp_path):
     cg = Path("/sys/fs/cgroup")
     if not (cg / "cgroup.controllers").exists() or os.geteuid() != 0:
         pytest.skip("needs cgroup v2 and root")
-    group = cg / f"cassandra-test-{os.getpid()}"
+    group = cg / f"stasis-test-{os.getpid()}"
     group.mkdir()
     agent = subprocess.Popen([sys.executable, "-c", "import time;time.sleep(30)"])  # the "root" pid we guard
     sibling = None

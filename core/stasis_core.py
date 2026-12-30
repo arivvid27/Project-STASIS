@@ -21,7 +21,7 @@ import psutil
 
 from .config import RISK_THRESHOLD
 
-DEFAULT_LAYA_CHECKPOINT = os.getenv("CASSANDRA_LAYA_MODEL", "convaiinnovations/laya")
+DEFAULT_LAYA_CHECKPOINT = os.getenv("STASIS_LAYA_MODEL", "convaiinnovations/laya")
 
 
 MAX_FREEZE_PASSES = 20
@@ -114,7 +114,7 @@ class LayaScorer:
         return prob, [prob]
 
 
-class CassandraCore:
+class StasisCore:
     """Intent-Behavior Correlation Gate (System 1 + containment)."""
 
     def __init__(self, threshold: float = RISK_THRESHOLD, scorer: Scorer | None = None) -> None:
@@ -208,7 +208,7 @@ class CassandraCore:
         exists could not be stopped, so the caller never assumes a false freeze.
         """
         if pid == os.getpid():
-            raise ValueError("Refusing to freeze the CASSANDRA process itself")
+            raise ValueError("Refusing to freeze the Stasis process itself")
         root = self._root_or_orphans(pid, create_time)
         stopped: list[int] = []
         failed: list[int] = []
@@ -249,7 +249,7 @@ class CassandraCore:
         Works on stopped processes, so it is safe to call on a frozen tree.
         """
         if pid == os.getpid():
-            raise ValueError("Refusing to terminate the CASSANDRA process itself")
+            raise ValueError("Refusing to terminate the Stasis process itself")
         try:
             root = self._root_or_orphans(pid, create_time)
         except psutil.NoSuchProcess:

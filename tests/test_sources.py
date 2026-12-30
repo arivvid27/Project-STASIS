@@ -154,3 +154,11 @@ def test_alert_lines_are_flagged():
     r = render({"ev": "alert", "pid": 7, "comm": "sh", "source": "falco", "rule": "Terminal shell",
                 "priority": "warning", "output": "a shell was spawned"})
     assert r.flagged and "[FALCO ALERT, WARNING]" in r.text
+
+
+def test_tetragon_lsm_events_are_translated():
+    ev = translate_tetragon({"process_lsm": {
+        "process": {"pid": 5, "binary": "/usr/bin/cat"}, "parent": {"pid": 1}, "function_name": "file_open",
+        "policy_name": "p", "args": [{"file_arg": {"path": "/etc/shadow"}}], "action": "KPROBE_ACTION_OVERRIDE",
+    }})
+    assert (ev["ev"], ev["path"], ev["action"]) == ("open", "/etc/shadow", "override")

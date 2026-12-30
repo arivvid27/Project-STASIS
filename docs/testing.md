@@ -11,7 +11,7 @@ walkthrough.
 sudo env PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -p no:cacheprovider tests/test_ebpf_matrix.py tests/test_ebpf_hard.py -v   # real kernel
 ```
 
-The test suite sets `CASSANDRA_REQUIRE_LICENSE=1` (in `tests/conftest.py`), so everything in section 1 exercises the
+The test suite sets `STASIS_REQUIRE_LICENSE=1` (in `tests/conftest.py`), so everything in section 1 exercises the
 strict gate. The product itself defaults to open mode; `tests/test_open_mode.py` turns the flag off and checks that.
 
 ## 1. The license engine
@@ -26,7 +26,7 @@ strict gate. The product itself defaults to open mode; `tests/test_open_mode.py`
 | **Trial** | valid on days 0, 1, 29, 29.99; expired at 30.01, 31, 400; custom `--days`; never comes back once expired |
 | **Failures** | wrong machine, issued in the future, wrong product, unknown schema version, unknown type (even when *validly signed*) |
 | **Tampered** | every payload field edited without re-signing (licensee, expiry, machine, features, cap, id, type...), an added or removed field, every signature bit flipped, every truncation, a perfectly formed license from another key |
-| **Missing / unreadable** | no file, empty, a directory, binary junk, an 8 MB file (must reject fast), unreadable, a dangling symlink, the `--license` > `$CASSANDRA_LICENSE` > default order |
+| **Missing / unreadable** | no file, empty, a directory, binary junk, an 8 MB file (must reject fast), unreadable, a dangling symlink, the `--license` > `$STASIS_LICENSE` > default order |
 | **Fuzz** | every truncation of a valid file, 1500 random single-character corruptions, 1500 random byte blobs, hostile JSON (`null`, `[]`, 5000 nested brackets, BOM, NUL). Nothing may raise and nothing may validate unless it changes nothing signed |
 | **Trial records** | garbage, empty, binary, a forged later start in either copy -> "altered"; restoring recovers; one deleted copy changes nothing; both deleted restarts the trial (documented limit); clock set back 5 min + 5 s -> suspended, within tolerance -> fine; unwritable state dir does not break a valid trial |
 | **Concurrency** | 8 processes x 25 fresh first-runs hammering one trial (no false "altered"), 8 threads on the process-wide license, 2000 evaluations in under 10 s |
@@ -34,13 +34,13 @@ strict gate. The product itself defaults to open mode; `tests/test_open_mode.py`
 
 The real-CLI pass (needs `tools/license_gen.py`, skipped without it) never touches your repo or your
 key: it copies the code to a temp directory, runs `license_gen.py keygen --install` there
-(`CASSANDRA_REPO`), and uses a temp `HOME`.
+(`STASIS_REPO`), and uses a temp `HOME`.
 
 | CLI case | Expect |
 |---|---|
 | valid / free institutional, `--license-info` | exit 0 |
 | expired, tampered, garbage, missing, other machine | exit 4 with the reason |
-| guarding with an expired, tampered or missing license, **with `CASSANDRA_REQUIRE_LICENSE=1`** | exit 4 and the lock screen (or its plain text without a terminal) |
+| guarding with an expired, tampered or missing license, **with `STASIS_REQUIRE_LICENSE=1`** | exit 4 and the lock screen (or its plain text without a terminal) |
 | the same without that variable | runs in open mode (`--license-info` prints `OPEN (...)`, exit 0) |
 | `--ebpf` or `--init-vault` without that feature | exit 4 naming the feature |
 | `--verify`, `--verify-chain`, `--machine-id` with no license | still work (evidence is never held hostage) |
@@ -49,7 +49,7 @@ key: it copies the code to a temp directory, runs `license_gen.py keygen --insta
 ### Open mode: `tests/test_open_mode.py`
 
 No license file, a garbage file and an expired license each give a valid open status with every feature and no
-agent cap; a valid license is still honoured (its cap and feature list apply); `CASSANDRA_REQUIRE_LICENSE=1`
+agent cap; a valid license is still honoured (its cap and feature list apply); `STASIS_REQUIRE_LICENSE=1`
 restores the refusal; `--license-info` and the CLI gate pass with no license.
 
 ### By hand
@@ -59,34 +59,34 @@ Use a sandbox so you never touch your real signing key:
 ```bash
 SB=$(mktemp -d) && mkdir $SB/home
 rsync -a --exclude .venv --exclude .git --exclude quarantine_vault ./ $SB/code/
-export CASSANDRA_REPO=$SB/code HOME=$SB/home          # generator and trial state now live in the sandbox
+export STASIS_REPO=$SB/code HOME=$SB/home          # generator and trial state now live in the sandbox
 G() { python3 tools/license_gen.py "$@"; }; C() { python3 $SB/code/main.py "$@"; }   # functions, so zsh and bash both work
 G keygen --out $SB/signing.key --install
 
 # success, and "free" (an institution)
 G issue --key $SB/signing.key --type commercial --licensee Acme --contact a@x.test --expires 2099-12-31 --any-machine --out $SB/ok.json
 G issue --key $SB/signing.key --type commercial --licensee "State Uni (free)" --contact r@uni.test --perpetual --any-machine --out $SB/free.json
-CASSANDRA_LICENSE=$SB/ok.json   C --license-info      # exit 0, "COMMERCIAL Acme (... days left)"
-CASSANDRA_LICENSE=$SB/free.json C --license-info      # exit 0, "perpetual"
+STASIS_LICENSE=$SB/ok.json   C --license-info      # exit 0, "COMMERCIAL Acme (... days left)"
+STASIS_LICENSE=$SB/free.json C --license-info      # exit 0, "perpetual"
 
 # expired (the generator allows back-dating on purpose)
 G issue --key $SB/signing.key --type commercial --licensee Old --expires 2021-01-01 --any-machine --out $SB/old.json
-CASSANDRA_LICENSE=$SB/old.json C --license-info; echo $?   # exit 4, "expired on 2021-01-01"
+STASIS_LICENSE=$SB/old.json C --license-info; echo $?   # exit 4, "expired on 2021-01-01"
 
 # tampered: change a character in the licensee, do not re-sign
 sed 's/Acme/Evil/' $SB/ok.json > $SB/tampered.json
-CASSANDRA_LICENSE=$SB/tampered.json C --license-info; echo $?   # exit 4, "signature is invalid"
+STASIS_LICENSE=$SB/tampered.json C --license-info; echo $?   # exit 4, "signature is invalid"
 
 # missing, and the flashing lock screen (run it in a real terminal; any key dismisses it)
 C --pid $$ --telemetry /dev/null --no-audit; echo $?       # exit 4, flashing screen
 
 # wrong machine
 G issue --key $SB/signing.key --type commercial --licensee Other --perpetual --machine $(printf 0%.0s {1..64}) --out $SB/other.json
-CASSANDRA_LICENSE=$SB/other.json C --license-info; echo $?  # exit 4, "different machine"
+STASIS_LICENSE=$SB/other.json C --license-info; echo $?  # exit 4, "different machine"
 
-# trial: the 30 days start now; the records are in $HOME/.local/state/cassandra and $HOME/.cassandra
+# trial: the 30 days start now; the records are in $HOME/.local/state/stasis and $HOME/.stasis
 G issue --key $SB/signing.key --type trial --licensee Jane --contact j@x.test --out $SB/trial.json
-CASSANDRA_LICENSE=$SB/trial.json C --license-info          # "TRIAL Jane (30 days left)"
+STASIS_LICENSE=$SB/trial.json C --license-info          # "TRIAL Jane (30 days left)"
 ```
 
 You cannot move the real clock, so check expiry-by-time through the engine:
@@ -102,7 +102,7 @@ for day in (0, 29, 30.5, 400):
 PY
 ```
 
-Corrupt `$HOME/.local/state/cassandra/trial-*.json` and rerun `--license-info` to see "record was
+Corrupt `$HOME/.local/state/stasis/trial-*.json` and rerun `--license-info` to see "record was
 altered"; delete only one of the two record files and the trial still remembers when it began.
 
 ### What this found
@@ -128,7 +128,7 @@ for a few hours each day; they now use UTC.
 
 | Test | Needs root | What it proves |
 |---|---|---|
-| `test_every_probe_has_a_workload_step` | no | every `SEC(...)` probe in `cassandra.bpf.c` has a way to trigger it; adding a probe without one fails |
+| `test_every_probe_has_a_workload_step` | no | every `SEC(...)` probe in `stasis.bpf.c` has a way to trigger it; adding a probe without one fails |
 | `test_workload_runs_unprivileged_and_never_crashes` | no | the workload is safe to run anywhere |
 | `test_all_probes_fire_and_render` | yes | each of the 27 steps produced its raw event type **and** its rendered line (including the syscalls that were never triggered live before: `execveat`, `openat2`, `setresuid`, `process_vm_writev`, `init_module`, `finit_module`, `setns`, `renameat`, `renameat2`, `unlinkat`, `fchmodat`) |
 | `test_only_tracked_trees_are_seen` | yes | a stranger's activity never reaches the agent's lines |
@@ -190,7 +190,7 @@ wiring run unprivileged. With root the file loads the real objects and checks:
 
 | Test | What it proves |
 |---|---|
-| `test_hard_layer_loads_and_reports` | the verifier accepts the object and at least 3 hard probes attach (`ready` reports `hard`) |
+| `test_hard_layer_loads_and_reports` | the verifier accepts the object and the hard probes attach (`ready` reports `hard`) |
 | `test_open_through_a_symlink_is_reported_with_its_resolved_path` | the event carries the real file, not the symlink the agent used |
 | `test_failed_open_attempts_are_still_reported` | an open of a missing file (never reaches `security_file_open`) is reported once, with its errno |
 | `test_a_successful_open_is_reported_exactly_once` | the parked tracepoint event is claimed by the hard hook, no duplicate |
@@ -199,7 +199,7 @@ wiring run unprivileged. With root the file loads the real objects and checks:
 | `test_open_through_io_uring_is_seen` / `..._is_refused_when_denied` | an `IORING_OP_OPENAT` (no `open` syscall) is seen by the hard layer and, when denied, the process is `SIGSTOP`ped before it can use the result (`tests/io_uring_open.c`; skipped without gcc or io_uring) |
 | `test_exec_of_a_denied_binary_is_refused_and_stopped` | a symlinked alias of a denied binary is refused and reported under the real path |
 
-By hand: `sudo ebpf/build/cassandra-ebpf --pid $$`, then type `deny open /tmp/secret`, `enforce on`, and in the
+By hand: `sudo ebpf/build/stasis-ebpf --pid $$`, then type `deny open /tmp/secret`, `enforce on`, and in the
 tracked shell `cat /tmp/secret` (it fails with `Permission denied` and the shell is stopped; resume it from
 another terminal with `kill -CONT <pid>`). Type `enforce off` to go back to observing.
 
@@ -231,12 +231,12 @@ probes record the syscall entry). See what it will do:
 python3 tests/ebpf_workload.py --dir /tmp/cwl --list
 ```
 
-Guard it with CASSANDRA and watch the kernel lines appear:
+Guard it with Stasis and watch the kernel lines appear:
 
 ```bash
 make -C ebpf
 python3 tests/ebpf_workload.py --dir /tmp/cwl --delay 8 &            # prints "step ..." as it goes
-sudo -v && uv run cassandra --pid $! --telemetry /dev/null --no-audit --ebpf --tui
+sudo -v && uv run stasis --pid $! --telemetry /dev/null --no-audit --ebpf --tui
 ```
 
 Every way eBPF is used, and how to see each:
@@ -246,7 +246,7 @@ Every way eBPF is used, and how to see each:
 | Normal, fail-closed | `--ebpf` | dashboard `KERNEL: READY n ev`; kernel lines in the log pane |
 | Helper cannot start | `--ebpf --ebpf-loader /nonexistent` | exit 2, `kernel telemetry unavailable` |
 | Optional | `--ebpf --ebpf-optional --ebpf-loader /nonexistent` | keeps guarding from the log; `KERNEL: LOST` |
-| Helper dies mid-run | `sudo pkill -f build/cassandra-ebpf` (not `pkill -f cassandra`, which kills your shell) | agents frozen and sealed `inconclusive` (or, with `--ebpf-optional`, `LOST` only) |
+| Helper dies mid-run | `sudo pkill -f build/stasis-ebpf` (not `pkill -f stasis`, which kills your shell) | agents frozen and sealed `inconclusive` (or, with `--ebpf-optional`, `LOST` only) |
 | Silent agent | the Demo in [ebpf.md](ebpf.md) | frozen from kernel lines alone, the log is empty |
 | Children / daemons | the workload's `fork-follow`, `execveat` steps | lines for processes the agent started |
 | Containers | `--agent-cgroup PID=/sys/fs/cgroup/<dir>` | a process moved into that cgroup is attributed to PID |
@@ -283,14 +283,14 @@ Node.js or statically linked OpenSSL client for TLS taint, and everything listed
 By hand, on a staging host (needs root):
 
 ```bash
-scripts/build_release.sh && tar -xzf dist/cassandra-*.tar.gz && cd cassandra-*/ && sudo ./install.sh --enable --start
-systemctl status cassandra                                   # active (running); journalctl -u cassandra shows daemon_start
-grep -E 'CapEff' /proc/$(pidof cassandra)/status /proc/$(pidof cassandra-ebpf)/status
-sleep 1000 --my-agent-test &                                 # with CASSANDRA_MATCH_CMD=my-agent-test: look for agent_guarded
-curl -s localhost:9464/metrics | grep cassandra_agents_guarded
+scripts/build_release.sh && tar -xzf dist/stasis-*.tar.gz && cd stasis-*/ && sudo ./install.sh --enable --start
+systemctl status stasisd                                   # active (running); journalctl -u stasisd shows daemon_start
+grep -E 'CapEff' /proc/$(pidof stasis)/status /proc/$(pidof stasis-ebpf)/status
+sleep 1000 --my-agent-test &                                 # with STASIS_MATCH_CMD=my-agent-test: look for agent_guarded
+curl -s localhost:9464/metrics | grep stasis_agents_guarded
 python3 tests/ebpf_workload.py --dir /tmp/cwl --delay 5      # run it with a matching command line: tripwire, incident
 ```
 
 Docker and Kubernetes: `docker compose ... up`, then the same `logs`/`metrics` checks;
-`kubectl apply -k deploy/kubernetes`, `kubectl logs ds/cassandra`, and run a process matching
-`CASSANDRA_MATCH_CMD` in any pod on that node.
+`kubectl apply -k deploy/kubernetes`, `kubectl logs ds/stasis`, and run a process matching
+`STASIS_MATCH_CMD` in any pod on that node.

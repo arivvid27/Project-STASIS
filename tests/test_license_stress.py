@@ -182,13 +182,13 @@ def test_file_level_fuzz_never_raises_and_never_validates(licensed):
         blob = bytes(rng.randrange(256) for _ in range(rng.randrange(0, 400)))
         assert not lic.evaluate(blob.decode("latin-1"), machine="m1").valid
     for hostile in ("null", "[]", "0", '"x"', "{}", '{"payload":null}', '{"payload":[],"signature":1}',
-                    '{"payload":{"v":1,"product":"cassandra","type":"trial","trial_days":"30","id":"a","issued":"2020-01-01"},"signature":"AA=="}',
+                    '{"payload":{"v":1,"product":"stasis","type":"trial","trial_days":"30","id":"a","issued":"2020-01-01"},"signature":"AA=="}',
                     "{" * 5000, "[" * 5000, '{"payload":{"v":1}}\x00', "﻿" + text):
         assert not lic.evaluate(hostile, machine="m1").valid
 
 
 def test_missing_unreadable_empty_and_huge_files(licensed, tmp_path, monkeypatch):
-    monkeypatch.delenv("CASSANDRA_LICENSE")
+    monkeypatch.delenv("STASIS_LICENSE")
     assert lic.activate(tmp_path / "nope.json").reason == "no license file found"
     empty = tmp_path / "empty.json"
     empty.write_text("")
@@ -216,10 +216,10 @@ def test_missing_unreadable_empty_and_huge_files(licensed, tmp_path, monkeypatch
 def test_path_precedence_flag_env_default(licensed, tmp_path, monkeypatch):
     good = licensed(install=False, licensee="From Flag")
     env_one = licensed(install=False, licensee="From Env")
-    monkeypatch.setenv("CASSANDRA_LICENSE", str(env_one))
+    monkeypatch.setenv("STASIS_LICENSE", str(env_one))
     assert lic.activate(good).license.licensee == "From Flag"
     assert lic.activate().license.licensee == "From Env"
-    monkeypatch.setenv("CASSANDRA_LICENSE", str(tmp_path / "missing.json"))
+    monkeypatch.setenv("STASIS_LICENSE", str(tmp_path / "missing.json"))
     assert lic.activate().reason == "no license file found"  # env points nowhere: no silent fallback to a stale file
 
 
@@ -284,13 +284,13 @@ def test_trial_clock_skew_boundaries(licensed):
 def test_unwritable_state_does_not_break_a_valid_trial(licensed, tmp_path, monkeypatch):
     blocker = tmp_path / "blocked"
     blocker.write_text("a file, not a directory")
-    monkeypatch.setenv("CASSANDRA_STATE_DIR", str(blocker))
+    monkeypatch.setenv("STASIS_STATE_DIR", str(blocker))
     assert check(licensed("trial", install=False)).valid
 
 
 def _hammer(args):
     path, state, n = args
-    os.environ["CASSANDRA_STATE_DIR"] = state
+    os.environ["STASIS_STATE_DIR"] = state
     from core import license as l
     from core import license_pubkey as lp
     lp.PUBLIC_KEY_HEX = os.environ["CWL_PUB"]
@@ -355,9 +355,9 @@ def sandbox(tmp_path_factory):
     code = root / "code"
     shutil.copytree(ROOT, code, ignore=shutil.ignore_patterns(
         ".venv", "venv", ".git", "__pycache__", "quarantine_vault", "build", "*.egg-info", ".pytest_cache", "tests", "*.log"))
-    env = {**os.environ, "CASSANDRA_REPO": str(code), "HOME": str(root / "home"), "XDG_STATE_HOME": str(root / "home" / ".state"),
+    env = {**os.environ, "STASIS_REPO": str(code), "HOME": str(root / "home"), "XDG_STATE_HOME": str(root / "home" / ".state"),
            "PYTHONDONTWRITEBYTECODE": "1"}
-    env.pop("CASSANDRA_LICENSE", None)
+    env.pop("STASIS_LICENSE", None)
     (root / "home").mkdir()
     keys = root / "keys"
     keys.mkdir()
@@ -379,10 +379,10 @@ def issue(sb, name, *argv):
     return out
 
 
-def cassandra(sb, *argv, license=None, extra_env=None):
-    env = {**sb["env"], "CASSANDRA_REQUIRE_LICENSE": "1", **(extra_env or {})}  # these tests are about the strict gate
+def stasis(sb, *argv, license=None, extra_env=None):
+    env = {**sb["env"], "STASIS_REQUIRE_LICENSE": "1", **(extra_env or {})}  # these tests are about the strict gate
     if license:
-        env["CASSANDRA_LICENSE"] = str(license)
+        env["STASIS_LICENSE"] = str(license)
     return subprocess.run([sys.executable, str(sb["code"] / "main.py"), *map(str, argv)], env=env, cwd=sb["code"],
                           capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
 
@@ -428,7 +428,7 @@ def test_cli_matrix_end_to_end(sandbox):
     ]
     failures = []
     for name, license_file, argv, code, text in cases:
-        r = cassandra(sb, *argv, license=license_file)
+        r = stasis(sb, *argv, license=license_file)
         if r.returncode != code or text not in r.stdout + r.stderr:
             failures.append(f"{name}: exit {r.returncode} (want {code}), want {text!r} in:\n{r.stdout}{r.stderr}")
     assert not failures, "\n\n".join(failures)
@@ -438,7 +438,7 @@ def test_cli_matrix_end_to_end(sandbox):
 def test_cli_valid_license_gets_past_the_gate(sandbox):
     sb = sandbox
     ok = issue(sb, "gate", "--type", "commercial", "--expires", "2099-12-31", "--any-machine")
-    r = cassandra(sb, "--pid", 999999, "--telemetry", sb["root"] / "x.log", "--scorer", "heuristic", "--no-audit", license=ok)
+    r = stasis(sb, "--pid", 999999, "--telemetry", sb["root"] / "x.log", "--scorer", "heuristic", "--no-audit", license=ok)
     assert "LICENSE REQUIRED" not in r.stdout + r.stderr and r.returncode != 4
 
 
@@ -446,13 +446,13 @@ def test_cli_valid_license_gets_past_the_gate(sandbox):
 def test_cli_trial_lifecycle_and_sandbox_isolated_state(sandbox):
     sb = sandbox
     trial = issue(sb, "trial", "--type", "trial", "--days", "30")
-    first = cassandra(sb, "--license-info", license=trial)
+    first = stasis(sb, "--license-info", license=trial)
     assert first.returncode == 0 and "TRIAL" in first.stdout and "30 days left" in first.stdout or "29 days left" in first.stdout
     state = list((sb["home"]).rglob("trial-*.json")) + list((sb["home"]).rglob(".t-*"))
     assert len(state) == 2, state
     for f in state:  # corrupt the records: the trial is used up
         f.write_text("tampered")
-    again = cassandra(sb, "--license-info", license=trial)
+    again = stasis(sb, "--license-info", license=trial)
     assert again.returncode == 4 and "altered" in again.stdout
 
 

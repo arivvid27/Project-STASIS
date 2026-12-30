@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Attack simulation for CASSANDRA: real attacker techniques, harmless payloads, scored against what the guard did.
+"""Attack simulation for Stasis: real attacker techniques, harmless payloads, scored against what the guard did.
 
 Each scenario runs as its own process whose command line contains ``cwl-attack``, so a guard started with
 ``--auto-discover --match-cmd cwl-attack`` picks it up like any agent. The techniques are the real ones (credential theft,
@@ -10,7 +10,7 @@ address (203.0.113.x) that nothing answers, the "ransomware" only renames its ow
 (module load, bpf, chroot, pivot_root, mount) are made with invalid arguments so they fail after the guard has seen them.
 
     sudo .venv/bin/python main.py --auto-discover --match-cmd 'cwl-atta[c]k' --ebpf --scorer heuristic --no-audit \\
-         --export file=/tmp/cwl-guard/events.jsonl --ebpf-loader ebpf/build/cassandra-ebpf        # terminal 1 (as root)
+         --export file=/tmp/cwl-guard/events.jsonl --ebpf-loader ebpf/build/stasis-ebpf        # terminal 1 (as root)
     .venv/bin/python scripts/attack_sim.py --events /tmp/cwl-guard/events.jsonl                  # terminal 2 (as you; the guard's
                                                                                           # file is root-only: sudo chmod a+r it)
 

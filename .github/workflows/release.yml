@@ -71,15 +71,15 @@ jobs:
       - name: Check the tarball unpacks and the helper carries its capabilities after install
         run: |
           set -eux
-          mkdir /tmp/unpack && tar -xzf dist/cassandra-*.tar.gz -C /tmp/unpack
-          cd /tmp/unpack/cassandra-*
-          test -x cassandra && test -f bin/cassandra-ebpf && test -f bin/cassandra.bpf.o && test -f bin/cassandra-hard.bpf.o
-          sudo setcap cap_bpf,cap_perfmon+ep bin/cassandra-ebpf
-          getcap bin/cassandra-ebpf | grep -q cap_bpf,cap_perfmon
-          ./cassandra --help > /dev/null
+          mkdir /tmp/unpack && tar -xzf dist/stasis-*.tar.gz -C /tmp/unpack
+          cd /tmp/unpack/stasis-*
+          test -x stasis && test -f bin/stasis-ebpf && test -f bin/stasis.bpf.o && test -f bin/stasis-hard.bpf.o && test -f bin/stasis-policy.bpf.o && test -f policies/network.yaml
+          sudo setcap cap_bpf,cap_perfmon+ep bin/stasis-ebpf
+          getcap bin/stasis-ebpf | grep -q cap_bpf,cap_perfmon
+          ./stasis --help > /dev/null
       - uses: actions/upload-artifact@v4
         with:
-          name: cassandra-${{ matrix.arch }}
+          name: stasis-${{ matrix.arch }}
           path: |
             dist/*.tar.gz
             dist/*.sha256
@@ -112,7 +112,7 @@ jobs:
           prerelease=""
           case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
           gh release create "$VERSION" $prerelease --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-              --title "CASSANDRA $VERSION" artifacts/*.tar.gz artifacts/SHA256SUMS.txt
+              --title "Stasis $VERSION" artifacts/*.tar.gz artifacts/SHA256SUMS.txt
 
   image:
     name: container image

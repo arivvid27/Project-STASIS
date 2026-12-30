@@ -1,1 +1,1 @@
-"""Telemetry ingestion for Project CASSANDRA."""
+"""Telemetry ingestion for Stasis."""

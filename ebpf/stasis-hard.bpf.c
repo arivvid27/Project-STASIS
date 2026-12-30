@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * CASSANDRA hardened kernel sensors.
+ * Stasis hardened kernel sensors.
  *
- * cassandra.bpf.c watches syscall *entry* and copies strings out of user memory. That is easy to
+ * stasis.bpf.c watches syscall *entry* and copies strings out of user memory. That is easy to
  * get around: the agent can change the path after the probe has read it (TOCTOU), use a relative
  * path, a symlink, /proc/self/fd, a bind mount, openat2, or do the open through io_uring, which
  * never enters those syscalls at all.
@@ -26,12 +26,12 @@
  *
  * Unlike the tracepoint object, these programs can also *act* in the kernel, synchronously, before
  * the syscall returns: a path in the `deny_paths` trie makes the open fail with -EACCES and
- * SIGSTOPs the whole process, so the data is never read, instead of CASSANDRA noticing afterwards.
+ * SIGSTOPs the whole process, so the data is never read, instead of Stasis noticing afterwards.
  * Enforcement is off until the loader sets ctl[CTL_ENFORCE]; observation alone never alters a call.
  *
- * It shares its maps (ring buffer, tracked, gtracked, cgroups, stats, ctl) with cassandra.bpf.c;
+ * It shares its maps (ring buffer, tracked, gtracked, cgroups, stats, ctl) with stasis.bpf.c;
  * the loader points both objects at the same ones. Needs BTF (CONFIG_DEBUG_INFO_BTF) and a kernel
- * with fmod_ret on security_* functions (5.7+); cassandra.bpf.c remains the portable fallback.
+ * with fmod_ret on security_* functions (5.7+); stasis.bpf.c remains the portable fallback.
  */
 #include "vmlinux_min.h"
 #include <bpf/bpf_helpers.h>
@@ -39,7 +39,7 @@
 #include <bpf/bpf_tracing.h>
 #include <bpf/bpf_endian.h>
 
-#include "cassandra_event.h"
+#include "stasis_event.h"
 
 #define AF_UNIX 1
 #define AF_INET 2
@@ -56,7 +56,7 @@
 
 char LICENSE[] SEC("license") = "GPL";
 
-/* ---- maps shared with cassandra.bpf.c (same names, same shapes; the loader reuses the fds) --- */
+/* ---- maps shared with stasis.bpf.c (same names, same shapes; the loader reuses the fds) --- */
 
 struct {
 	__uint(type, BPF_MAP_TYPE_RINGBUF);
@@ -98,10 +98,10 @@ struct {
 	__type(value, u32);
 } ctl SEC(".maps");
 
-#include "cassandra_loss.h"
+#include "stasis_loss.h"
 
 /* tgid -> bitmask of the policy selectors (matchPIDs followForks) this process descends from.
- * The policy sensors (cassandra-policy.bpf.o) read it; the loader seeds it and the handlers below keep it. */
+ * The policy sensors (stasis-policy.bpf.o) read it; the loader seeds it and the handlers below keep it. */
 struct {
 	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, 65536);
@@ -113,7 +113,7 @@ struct {
 	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, 4096);
 	__type(key, u64);
-	__type(value, struct cass_event);
+	__type(value, struct stasis_event);
 } pending_open SEC(".maps");
 
 /* ---- maps private to this object ---------------------------------------------------------- */
@@ -125,7 +125,7 @@ struct {
  */
 struct path_key {
 	u32 prefixlen; /* in bits */
-	char path[CASS_PATH_LEN];
+	char path[STASIS_PATH_LEN];
 };
 
 struct {
@@ -136,11 +136,19 @@ struct {
 	__type(value, u32); /* 1 = open denied, 2 = exec denied, 3 = both */
 } deny_paths SEC(".maps");
 
+/* bpf_d_path() fails outright when the path does not fit, so it is given far more room than a rule or
+ * an event keeps: the first STASIS_PATH_LEN bytes of a long path are still matched and reported. */
+#define LONG_PATH_LEN 4096
+struct long_path_key {
+	u32 prefixlen;
+	char path[LONG_PATH_LEN];
+};
+
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
 	__uint(max_entries, 1);
 	__type(key, u32);
-	__type(value, struct path_key);
+	__type(value, struct long_path_key);
 } key_scratch SEC(".maps");
 
 /* Tasks already stopped by an in-kernel denial: one SIGSTOP and one event each, not a storm. */
@@ -155,7 +163,7 @@ struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__uint(map_flags, BPF_F_NO_PREALLOC);
 	__uint(max_entries, 1024);
-	__type(key, struct cass_fs_key);
+	__type(key, struct stasis_fs_key);
 	__type(value, u32); /* RULE_* bits */
 } fs_rules SEC(".maps");
 
@@ -163,14 +171,14 @@ struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
 	__uint(max_entries, 1);
 	__type(key, u32);
-	__type(value, struct cass_fs_key);
+	__type(value, struct stasis_fs_key);
 } fs_scratch SEC(".maps");
 
 struct {
 	__uint(type, BPF_MAP_TYPE_LPM_TRIE);
 	__uint(map_flags, BPF_F_NO_PREALLOC);
 	__uint(max_entries, 4096);
-	__type(key, struct cass_net_key);
+	__type(key, struct stasis_net_key);
 	__type(value, u32); /* NET_DENY or NET_ALLOW; the longest matching prefix wins */
 } net_rules SEC(".maps");
 
@@ -200,7 +208,7 @@ struct {
 } open_seen SEC(".maps");
 #define COALESCE_NS 1000000000ULL
 
-const volatile struct cass_cfg cfg = {};
+const volatile struct stasis_cfg cfg = {};
 
 static __always_inline void bump(u32 which)
 {
@@ -235,7 +243,7 @@ static __always_inline u32 ns_tgid(struct task_struct *task)
 	return 0;
 }
 
-/* Same contract as resolve() in cassandra.bpf.c: is this a guarded process, and which agent? */
+/* Same contract as resolve() in stasis.bpf.c: is this a guarded process, and which agent? */
 static __always_inline int resolve(u32 *tgid, u32 *tid, u32 *root)
 {
 	u64 id = bpf_get_current_pid_tgid();
@@ -263,13 +271,13 @@ static __always_inline int resolve(u32 *tgid, u32 *tid, u32 *root)
 	return 1;
 }
 
-static __always_inline struct cass_event *begin(u16 type, u32 pid, u32 tid, u32 root, u16 flags, int cls)
+static __always_inline struct stasis_event *begin(u16 type, u32 pid, u32 tid, u32 root, u16 flags, int cls)
 {
 	if (!admit(root, cls)) {
 		loss_note(root, 0);
 		return 0;
 	}
-	struct cass_event *e = bpf_ringbuf_reserve(&rb, sizeof(*e), 0);
+	struct stasis_event *e = bpf_ringbuf_reserve(&rb, sizeof(*e), 0);
 	if (!e) {
 		RING_FULL(root);
 		return 0;
@@ -290,7 +298,7 @@ static __always_inline struct cass_event *begin(u16 type, u32 pid, u32 tid, u32 
 	return e;
 }
 
-static __always_inline void finish(struct cass_event *e)
+static __always_inline void finish(struct stasis_event *e)
 {
 	bpf_ringbuf_submit(e, 0);
 	bump(STAT_EMITTED);
@@ -318,16 +326,16 @@ static __always_inline int benign_path(const char *p)
 static __always_inline u32 resolve_path(struct file *file, struct path_key **keyp, long *len)
 {
 	u32 zero = 0;
-	struct path_key *k = bpf_map_lookup_elem(&key_scratch, &zero);
+	struct long_path_key *k = bpf_map_lookup_elem(&key_scratch, &zero);
 	if (!k)
 		return 0;
-	__builtin_memset(k->path, 0, sizeof(k->path));
+	/* Not cleared first: the NUL after the path already stops a longer rule from matching. */
 	long n = bpf_d_path(&file->f_path, k->path, sizeof(k->path)); /* needs the trusted pointer, not a copy */
-	*keyp = k;
+	*keyp = (struct path_key *)k;
 	*len = n;
 	if (n <= 1)
 		return 0;
-	k->prefixlen = sizeof(k->path) * 8;
+	k->prefixlen = STASIS_PATH_LEN * 8;
 	u32 *rule = bpf_map_lookup_elem(&deny_paths, k);
 	return rule ? *rule : 0;
 }
@@ -361,16 +369,16 @@ int BPF_PROG(hard_file_open, struct file *file, int ret)
 	u32 pid, tid, root;
 	if (!resolve(&pid, &tid, &root))
 		return 0;
-	/* This open got as far as the kernel's file layer: report it here, from the resolved file, and
-	 * tell the syscall-entry probe not to report it again (see pending_open in cassandra.bpf.c). */
-	u64 id = bpf_get_current_pid_tgid();
-	bpf_map_delete_elem(&pending_open, &id);
-
 	struct path_key *k = 0;
 	long n = 0;
 	u32 rule = resolve_path(file, &k, &n);
 	if (!k || n <= 1)
-		return 0;
+		return 0; /* unresolved: leave the parked event, so the exit probe reports the path asked for */
+
+	/* This open got as far as the kernel's file layer: report it here, from the resolved file, and
+	 * tell the syscall-entry probe not to report it again (see pending_open in stasis.bpf.c). */
+	u64 id = bpf_get_current_pid_tgid();
+	bpf_map_delete_elem(&pending_open, &id);
 
 	u32 flags = BPF_CORE_READ(file, f_flags);
 	/* execve opens the binary through this same function, flagged __FMODE_EXEC: an exec is judged
@@ -403,7 +411,7 @@ int BPF_PROG(hard_file_open, struct file *file, int ret)
 	}
 	int denied = hit && ctl_get(CTL_ENFORCE);
 	int err = enforce(pid, hit);
-	struct cass_event *e = begin(is_exec ? EV_EXEC_HARD : EV_OPEN, pid, tid, root, denied ? HF_DENIED : 0,
+	struct stasis_event *e = begin(is_exec ? EV_EXEC_HARD : EV_OPEN, pid, tid, root, denied ? HF_DENIED : 0,
 			       is_exec || hit ? CLS_CRITICAL : write ? CLS_NORMAL : CLS_BULK);
 	if (e) {
 		e->h.a0 = flags;
@@ -422,7 +430,7 @@ int BPF_PROG(hard_file_open, struct file *file, int ret)
  */
 static __always_inline u32 net_refused(const u8 *addr)
 {
-	struct cass_net_key k = { .prefixlen = 128 };
+	struct stasis_net_key k = { .prefixlen = 128 };
 	__builtin_memcpy(k.addr, addr, 16);
 	u32 *rule = bpf_map_lookup_elem(&net_rules, &k);
 	if (rule)
@@ -470,7 +478,7 @@ static __always_inline int judge_addr(struct sockaddr *address, u16 fallback, u1
 	int denied = hit && ctl_get(CTL_ENFORCE);
 	int err = enforce(pid, hit); /* before the event: a full ring buffer never lets a call through */
 
-	struct cass_event *e = begin(type, pid, tid, root, denied ? HF_DENIED : 0, CLS_CRITICAL);
+	struct stasis_event *e = begin(type, pid, tid, root, denied ? HF_DENIED : 0, CLS_CRITICAL);
 	if (!e)
 		return err;
 	e->h.family = family;
@@ -515,7 +523,7 @@ int BPF_PROG(hard_socket_sendmsg, struct socket *sock, struct msghdr *msg, int s
 static __always_inline u32 fs_hit(struct dentry *dentry, u32 mask)
 {
 	u32 zero = 0;
-	struct cass_fs_key *k = bpf_map_lookup_elem(&fs_scratch, &zero);
+	struct stasis_fs_key *k = bpf_map_lookup_elem(&fs_scratch, &zero);
 	if (!k)
 		return 0;
 	for (int i = 0; i < 32; i++) {
@@ -543,7 +551,7 @@ static __always_inline int judge_change(struct dentry *dentry, u16 op)
 		return 0;
 	int denied = ctl_get(CTL_ENFORCE);
 	int err = enforce(pid, 1);
-	struct cass_event *e = begin(op, pid, tid, root, denied ? HF_DENIED : 0, CLS_CRITICAL);
+	struct stasis_event *e = begin(op, pid, tid, root, denied ? HF_DENIED : 0, CLS_CRITICAL);
 	if (!e)
 		return err;
 	/* Only the name: the tracepoint probes report the path the agent asked for. */
@@ -610,7 +618,7 @@ static __always_inline int judge_guard(struct task_struct *target, u16 op, int s
 		return 0;
 	int denied = ctl_get(CTL_ENFORCE);
 	int err = enforce(pid, 1) ? -EPERM : 0;
-	struct cass_event *e = begin(op, pid, tid, root, denied ? HF_DENIED : 0, CLS_CRITICAL);
+	struct stasis_event *e = begin(op, pid, tid, root, denied ? HF_DENIED : 0, CLS_CRITICAL);
 	if (e) {
 		e->h.a0 = sig;
 		e->h.a1 = victim;
@@ -700,14 +708,15 @@ int BPF_KPROBE(hard_commit_creds, struct cred *new)
 		return 0;
 	u32 old_euid = (u32)bpf_get_current_uid_gid();
 	u32 new_euid = BPF_CORE_READ(new, euid.val);
-	u64 new_caps = BPF_CORE_READ(new, cap_effective.val);
+	u64 new_caps = 0;
+	bpf_core_read(&new_caps, sizeof(new_caps), &new->cap_effective);
 	/* Only a change that gains something: a new uid of 0 from a non-root one, or a task that
 	 * ends up holding CAP_SYS_ADMIN (bit 21) it did not hold as this uid. */
 	int to_root = new_euid == 0 && old_euid != 0;
 	int admin = (new_caps >> 21) & 1;
 	if (!to_root && !(admin && old_euid != 0))
 		return 0;
-	struct cass_event *e = begin(EV_SETUID, pid, tid, root, 0, CLS_CRITICAL);
+	struct stasis_event *e = begin(EV_SETUID, pid, tid, root, 0, CLS_CRITICAL);
 	if (!e)
 		return 0;
 	e->h.a0 = new_euid;

@@ -1,11 +1,11 @@
 """Linux capability helpers: show what this process holds, and give up what it should not keep.
 
-The deployment splits privilege between two processes. The kernel helper (``cassandra-ebpf``) needs
+The deployment splits privilege between two processes. The kernel helper (``stasis-ebpf``) needs
 CAP_BPF and CAP_PERFMON; the supervisor needs CAP_KILL and CAP_SYS_PTRACE (freeze and inspect
 other users' agents) and nothing else. systemd, Docker and Kubernetes hand the *service* all four,
 so each process then drops the two it does not need:
 
-* the helper drops everything but BPF/PERFMON once its probes are attached (``ebpf/cassandra-ebpf.c``);
+* the helper drops everything but BPF/PERFMON once its probes are attached (``ebpf/stasis-ebpf.c``);
 * the supervisor drops BPF/PERFMON right after it has started the helper (``drop_helper_caps``).
 
 Capabilities are per *thread* on Linux, so the supervisor must call ``drop_helper_caps`` before it

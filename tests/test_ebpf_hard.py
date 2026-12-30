@@ -1,4 +1,4 @@
-"""The hard kernel layer (ebpf/cassandra-hard.bpf.c): rendering, helper commands, CLI wiring.
+"""The hard kernel layer (ebpf/stasis-hard.bpf.c): rendering, helper commands, CLI wiring.
 
 The privileged tests at the bottom load the real objects and need root (skipped otherwise): they check
 that opens through routes the tracepoint probes cannot see are still caught and, with enforcement on,
@@ -19,8 +19,8 @@ import main
 from telemetry.ebpf import BLOCKED_NOTE, EbpfCollector, EbpfError, render
 
 ROOT = Path(__file__).resolve().parent.parent
-HELPER = ROOT / "ebpf" / "build" / "cassandra-ebpf"
-HARD_OBJ = ROOT / "ebpf" / "build" / "cassandra-hard.bpf.o"
+HELPER = ROOT / "ebpf" / "build" / "stasis-ebpf"
+HARD_OBJ = ROOT / "ebpf" / "build" / "stasis-hard.bpf.o"
 
 
 def ev(kind, **fields):
@@ -332,8 +332,57 @@ print('CHILD_STATE', state)
 
 
 def test_enforce_can_be_set_from_the_environment(monkeypatch):
-    monkeypatch.setenv("CASSANDRA_EBPF_ENFORCE", "1")
+    monkeypatch.setenv("STASIS_EBPF_ENFORCE", "1")
     ns = main.parse_args(["--pid", "1", "--telemetry", "x", "--intent", "i", "--ebpf"])
     assert ns.ebpf_enforce
-    monkeypatch.delenv("CASSANDRA_EBPF_ENFORCE")
+    monkeypatch.delenv("STASIS_EBPF_ENFORCE")
     assert not main.parse_args(["--pid", "1", "--telemetry", "x", "--intent", "i", "--ebpf"]).ebpf_enforce
+
+
+@pytest.mark.parametrize("path", ["./secrets", "secrets", "exec:bin/nc", "/" + "a" * 300])
+def test_a_deny_path_the_kernel_cannot_take_is_a_usage_error(path):
+    with pytest.raises(SystemExit):
+        main.parse_args(["--pid", "1", "--telemetry", "x", "--ebpf", "--ebpf-enforce", "--ebpf-deny", path])
+
+
+def test_a_helper_that_cannot_be_configured_stops_the_guard(tmp_path, monkeypatch, capsys):
+    def refuse(self, *a, **k):
+        raise EbpfError("broken pipe")
+
+    helper = tmp_path / "helper.py"
+    helper.write_text('import sys\nprint(\'{"type":"ready","pid":1}\', flush=True)\nsys.stdin.read()\n')
+    (tmp_path / "agent.log").write_text("")
+    monkeypatch.setattr(EbpfCollector, "set_enforce", refuse)
+    monkeypatch.setenv("STASIS_VAULT_DIR", str(tmp_path / "vault"))
+    argv = ["--pid", str(os.getpid()), "--telemetry", str(tmp_path / "agent.log"), "--scorer", "heuristic",
+            "--no-audit", "--ebpf", "--ebpf-enforce", "--mode", "standalone",
+            "--ebpf-loader", f"{sys.executable} {helper}"]
+    assert main.main(argv) == 2
+    assert "could not configure the kernel helper" in capsys.readouterr().err
+
+
+def _deep_file(base: Path) -> Path:
+    """A file whose absolute path is well past the 256 bytes a rule or an event keeps."""
+    directory = base
+    for _ in range(4):
+        directory = directory / ("d" * 100)
+    directory.mkdir(parents=True)
+    (directory / "token").write_text("hunter2")
+    return directory / "token"
+
+
+@needs_root
+def test_an_open_of_a_very_long_path_is_still_reported(tmp_path):
+    deep = _deep_file(tmp_path)
+    parsed, _o, _r = _run_helper(f"open({str(deep)!r}).read()", "add {pid}")
+    paths = [e["path"] for e in parsed if e.get("ev") == "open" and e.get("hard")]
+    assert str(deep)[:255] in paths
+
+
+@needs_root
+def test_a_very_long_path_under_a_denied_directory_is_refused(tmp_path):
+    deep = _deep_file(tmp_path / "creds")
+    script = f"try:\n    open({str(deep)!r}).read()\n    print('READ')\nexcept PermissionError:\n    print('REFUSED')\n"
+    parsed, out, _rc = _run_helper(script, "add {pid}", f"deny open {tmp_path / 'creds'}/", "enforce on")
+    assert [e for e in parsed if e.get("ev") == "open" and e.get("denied")]
+    assert "READ" not in out

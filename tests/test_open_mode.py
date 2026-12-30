@@ -1,4 +1,4 @@
-"""Open mode: with no valid license CASSANDRA still runs, with everything on; a good license is still honoured."""
+"""Open mode: with no valid license Stasis still runs, with everything on; a good license is still honoured."""
 import pytest
 
 import main
@@ -8,7 +8,7 @@ from core import license as lic
 @pytest.fixture(autouse=True)
 def open_mode(monkeypatch, licensed):
     monkeypatch.delenv(lic.REQUIRE_ENV, raising=False)
-    monkeypatch.delenv("CASSANDRA_LICENSE", raising=False)
+    monkeypatch.delenv("STASIS_LICENSE", raising=False)
     lic.reset_for_tests()
 
 

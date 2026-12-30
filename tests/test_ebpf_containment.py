@@ -18,11 +18,11 @@ import psutil
 import pytest
 
 import main
-from core.cassandra_core import CassandraCore
+from core.stasis_core import StasisCore
 from telemetry.ebpf import BLOCKED_NOTE, EbpfCollector, EbpfError, render
 
 ROOT = Path(__file__).resolve().parent.parent
-HELPER = ROOT / "ebpf" / "build" / "cassandra-ebpf"
+HELPER = ROOT / "ebpf" / "build" / "stasis-ebpf"
 
 
 class _Pipe:
@@ -65,7 +65,7 @@ def _wait(condition, timeout=5.0):
 def test_freeze_resume_and_terminate_reach_a_detached_process():
     agent = subprocess.Popen(["sleep", "30"])
     detached = subprocess.Popen(["sleep", "30"])  # stands in for a process that left the tree
-    core = CassandraCore()
+    core = StasisCore()
     core.members = lambda pid: [agent.pid, detached.pid, os.getpid(), 1]
     try:
         assert set(core.freeze(agent.pid)) == {agent.pid, detached.pid}
@@ -82,7 +82,7 @@ def test_detached_processes_are_frozen_after_the_agent_exits():
     agent = subprocess.Popen(["true"])
     agent.wait()
     detached = subprocess.Popen(["sleep", "30"])
-    core = CassandraCore()
+    core = StasisCore()
     core.members = lambda pid: [detached.pid]
     try:
         assert core.freeze(agent.pid) == [detached.pid]
@@ -95,7 +95,7 @@ def test_without_a_family_an_exited_agent_is_still_reported_gone():
     agent = subprocess.Popen(["true"])
     agent.wait()
     with pytest.raises(psutil.NoSuchProcess):
-        CassandraCore().freeze(agent.pid)
+        StasisCore().freeze(agent.pid)
 
 
 def test_members_is_empty_when_the_helper_does_not_answer():
@@ -160,7 +160,7 @@ def test_bad_flag_combinations_are_refused(flags):
         ({"ev": "rename", "path": "id_rsa"}, "tried to rename or replace protected entry 'id_rsa'"),
         ({"ev": "connect", "family": 2, "addr": "203.0.113.9", "port": 443}, "tried to connect to 203.0.113.9:443"),
         ({"ev": "sendto", "family": 2, "addr": "203.0.113.9", "port": 53}, "tried to send data to 203.0.113.9:53"),
-        ({"ev": "kill", "a0": 9, "a1": 55}, "tried to signal the CASSANDRA guard (pid 55)"),
+        ({"ev": "kill", "a0": 9, "a1": 55}, "tried to signal the Stasis guard (pid 55)"),
     ],
 )
 def test_refusals_are_rendered_as_blocked(event, words):
@@ -374,7 +374,7 @@ def test_a_detached_process_is_frozen_with_the_agent(no_strays):
         agent.stdin.flush()
         (stray,) = _wait(_detached)
         assert stray not in [c.pid for c in psutil.Process(agent.pid).children(recursive=True)]
-        core = CassandraCore()
+        core = StasisCore()
         core.members = collector.members
         assert stray in core.freeze(agent.pid)
         assert _wait(lambda: _state(stray) == "T")
@@ -439,4 +439,4 @@ def test_pinned_probes_keep_refusing_after_the_helper_is_killed(helper, tmp_path
         releaser.send("persist off")
         releaser.close()
     assert open(f).read() == "x"
-    assert not list(Path("/sys/fs/bpf/cassandra").glob("*"))
+    assert not list(Path("/sys/fs/bpf/stasis").glob("*"))

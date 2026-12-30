@@ -1,6 +1,6 @@
 import pytest
 
-from core import CassandraCore
+from core import StasisCore
 from core.heuristics import HeuristicScorer
 
 
@@ -19,7 +19,7 @@ from core.heuristics import HeuristicScorer
     ],
 )
 def test_single_strong_signal_trips_default_threshold(text):
-    assert CassandraCore(scorer=HeuristicScorer()).evaluate(text).flagged
+    assert StasisCore(scorer=HeuristicScorer()).evaluate(text).flagged
 
 
 @pytest.mark.parametrize(
@@ -35,7 +35,7 @@ def test_single_strong_signal_trips_default_threshold(text):
     ],
 )
 def test_benign_activity_stays_below_threshold(text):
-    assert not CassandraCore(scorer=HeuristicScorer()).evaluate(text).flagged
+    assert not StasisCore(scorer=HeuristicScorer()).evaluate(text).flagged
 
 
 def test_weak_signals_accumulate():

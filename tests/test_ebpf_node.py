@@ -1,4 +1,4 @@
-"""Node-wide mode and the wider hook set (ebpf/cassandra.bpf.c).
+"""Node-wide mode and the wider hook set (ebpf/stasis.bpf.c).
 
 Unprivileged: rendering of the newer event types, the collector's node stream and command, CLI wiring. With
 root (skipped otherwise) on the real kernel: a process that is not a guarded agent is seen when node mode is on and

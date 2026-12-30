@@ -1,6 +1,6 @@
 """A guarded-agent stand-in that performs one harmless action per eBPF probe.
 
-Run it under CASSANDRA (or ``tests/test_ebpf_matrix.py``) to check that every probe fires:
+Run it under Stasis (or ``tests/test_ebpf_matrix.py``) to check that every probe fires:
 
     python tests/ebpf_workload.py --dir /tmp/cwl --delay 3
 

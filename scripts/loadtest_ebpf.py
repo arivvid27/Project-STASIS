@@ -69,10 +69,10 @@ def main() -> int:
     ap.add_argument("--agent-rate", type=float, default=0.0, help="pace each agent to about this many ops/s (0: flat out)")
     ap.add_argument("--unique", action="store_true", help="every operation touches a new file (defeats coalescing: the hard case)")
     ap.add_argument("--rate", type=int, default=None, help="bulk events/s per agent (default: the helper's)")
-    ap.add_argument("--loader", default=None, help="helper command (default: ebpf/build/cassandra-ebpf)")
+    ap.add_argument("--loader", default=None, help="helper command (default: ebpf/build/stasis-ebpf)")
     a = ap.parse_args()
 
-    loader = a.loader.split() if a.loader else [str(Path(__file__).resolve().parent.parent / "ebpf/build/cassandra-ebpf")]
+    loader = a.loader.split() if a.loader else [str(Path(__file__).resolve().parent.parent / "ebpf/build/stasis-ebpf")]
     c = EbpfCollector(command=loader)
     lags: list[float] = []
     counts = {"events": 0}
@@ -91,7 +91,7 @@ def main() -> int:
     if a.rate is not None:
         c.set_rate(a.rate)
 
-    tmp = tempfile.mkdtemp(prefix="cass-load-")
+    tmp = tempfile.mkdtemp(prefix="stasis-load-")
     procs = []
     t0 = time.monotonic()
     for i in range(a.agents):

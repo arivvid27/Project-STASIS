@@ -1,6 +1,6 @@
 /* Wire format shared by the BPF programs and the userspace loader. */
-#ifndef CASSANDRA_EVENT_H
-#define CASSANDRA_EVENT_H
+#ifndef STASIS_EVENT_H
+#define STASIS_EVENT_H
 
 #ifdef __BPF__
 typedef unsigned char u8;
@@ -23,7 +23,7 @@ typedef int16_t s16;
 typedef int32_t s32;
 #endif
 
-enum cass_event_type {
+enum stasis_event_type {
 	EV_EXEC = 1,
 	EV_FORK,
 	EV_EXIT,
@@ -64,26 +64,26 @@ enum cass_event_type {
 	EV_CAPSET, /* capset(): the process changed its capabilities */
 	EV_PERF_EVENT, /* perf_event_open(): a0: type, a1: pid observed */
 	EV_KEXEC, /* kexec_load / kexec_file_load: replace the running kernel */
-	EV_POLICY, /* an event from a TracingPolicy hook: see cassandra_policy.h */
+	EV_POLICY, /* an event from a TracingPolicy hook: see stasis_policy.h */
 };
 
-/* cass_hdr.pad: where an event came from and what the kernel did about it. */
-#define HF_HARD 0x1 /* from cassandra-hard.bpf.o: arguments as the kernel resolved them */
+/* stasis_hdr.pad: where an event came from and what the kernel did about it. */
+#define HF_HARD 0x1 /* from stasis-hard.bpf.o: arguments as the kernel resolved them */
 #define HF_DENIED 0x2 /* the call was refused (-EACCES) and the process stopped, in the kernel */
-#define HF_FAILED 0x4 /* an open that failed before the kernel reached the file (errno in cass_hdr.port) */
+#define HF_FAILED 0x4 /* an open that failed before the kernel reached the file (errno in stasis_hdr.port) */
 
 /* Indices into the shared `ctl` map. */
-enum cass_ctl {
+enum stasis_ctl {
 	CTL_PAYLOAD, /* inspect write()/send payloads for DNS and SNI */
 	CTL_ENFORCE, /* hard layer: refuse and SIGSTOP on a deny-list hit (off: observe only) */
 	CTL_HARD, /* the hard layer is attached: the tracepoint open/connect probes stand down */
-	CTL_RATE, /* bulk events per second each agent may emit (0: unlimited); see cassandra_loss.h */
+	CTL_RATE, /* bulk events per second each agent may emit (0: unlimited); see stasis_loss.h */
 	CTL_NODE, /* node-wide mode: events/s allowed for processes that are not guarded agents (0: off); see docs */
 	CTL_NET_DEFAULT, /* hard layer: 1 refuses every address that no allow rule covers (loopback excepted) */
 	CTL_MAX,
 };
 
-enum cass_stat {
+enum stasis_stat {
 	STAT_EMITTED,
 	STAT_DROPPED, /* ring buffer full */
 	STAT_FILTERED, /* benign read-only opens dropped in the kernel */
@@ -92,13 +92,13 @@ enum cass_stat {
 };
 
 /* Events one agent lost, by cause. Read by the loader, which reports them so the userspace can react. */
-struct cass_loss {
+struct stasis_loss {
 	u64 ringfull; /* the ring buffer was full: an event of any kind (even an exec) is gone */
 	u64 limited; /* the agent exceeded its bulk rate (CTL_RATE): only read-only opens, payload and TLS events */
 };
 
 /* Written into the object's .rodata by the loader before the programs are loaded. */
-struct cass_cfg {
+struct stasis_cfg {
 	u64 pidns_dev; /* the loader's PID namespace: pids are reported and tracked as it sees them */
 	u64 pidns_ino;
 	u32 self_pid; /* the loader itself, never reported */
@@ -113,25 +113,25 @@ struct cass_cfg {
 #define RULE_WRITE 4 /* reading stays allowed; no write, delete, rename, link or other change */
 #define RULE_CHANGES (RULE_OPEN | RULE_WRITE)
 
-#define CASS_NAME_LEN 64
+#define STASIS_NAME_LEN 64
 /* One directory entry named by (parent directory, name): it need not exist yet, and survives being replaced. */
-struct cass_fs_key {
+struct stasis_fs_key {
 	u64 ino; /* of the parent directory */
 	u32 dev; /* of the parent directory, as the kernel encodes it (major << 20 | minor) */
 	u32 pad;
-	char name[CASS_NAME_LEN];
+	char name[STASIS_NAME_LEN];
 };
 
-struct cass_net_key {
+struct stasis_net_key {
 	u32 prefixlen;
 	u8 addr[16]; /* IPv4 as ::ffff:a.b.c.d */
 };
 
-#define CASS_PATH_LEN 256
-#define CASS_ARGV_LEN 1024
-#define CASS_ARG_CHUNK 128
+#define STASIS_PATH_LEN 256
+#define STASIS_ARGV_LEN 1024
+#define STASIS_ARG_CHUNK 128
 
-struct cass_hdr {
+struct stasis_hdr {
 	u64 ts_ns;
 	u64 cgroup_id;
 	s64 a0;
@@ -149,16 +149,16 @@ struct cass_hdr {
 	char comm[16];
 };
 
-struct cass_event { /* every event except exec */
-	struct cass_hdr h;
-	char s1[CASS_PATH_LEN];
-	char s2[CASS_PATH_LEN];
+struct stasis_event { /* every event except exec */
+	struct stasis_hdr h;
+	char s1[STASIS_PATH_LEN];
+	char s2[STASIS_PATH_LEN];
 };
 
-struct cass_exec_event {
-	struct cass_hdr h;
-	char s1[CASS_PATH_LEN]; /* filename */
-	char argv[CASS_ARGV_LEN]; /* arguments joined by NUL */
+struct stasis_exec_event {
+	struct stasis_hdr h;
+	char s1[STASIS_PATH_LEN]; /* filename */
+	char argv[STASIS_ARGV_LEN]; /* arguments joined by NUL */
 };
 
 #endif

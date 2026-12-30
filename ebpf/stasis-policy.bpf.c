@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * CASSANDRA policy engine: one generic sensor, configured at run time from a Tetragon TracingPolicy.
+ * Stasis policy engine: one generic sensor, configured at run time from a Tetragon TracingPolicy.
  *
  * The loader opens this object once per hook (one function of one policy), tells libbpf which function
- * the program attaches to, and writes a `struct pol_hook` (see cassandra_policy.h) into the `hook` map:
+ * the program attaches to, and writes a `struct pol_hook` (see stasis_policy.h) into the `hook` map:
  * how to read the function's arguments, which selectors decide whether a call matters, and what to do
  * about it (post an event, signal the process, or make the function fail). That is Tetragon's model:
  * every policy is its own set of sensors, so one can be loaded, replaced or removed (or fail to load)
@@ -25,7 +25,7 @@
 #include <bpf/bpf_tracing.h>
 #include <bpf/bpf_endian.h>
 
-#include "cassandra_policy.h"
+#include "stasis_policy.h"
 
 #ifndef offsetof
 #define offsetof(T, m) __builtin_offsetof(T, m)
@@ -35,6 +35,23 @@
 #define AF_UNIX 1
 
 char LICENSE[] SEC("license") = "GPL";
+
+/* arm64 headers only forward-declare pt_regs, and the verifier refuses a context of unknown size. */
+#if defined(__TARGET_ARCH_arm64)
+struct pt_regs {
+	struct user_pt_regs user_regs;
+	__u64 rest[8];
+};
+#endif
+
+/* libbpf before 1.2 (Debian 12) has no accessor for the sixth argument. */
+#ifndef PT_REGS_PARM6
+#if defined(__TARGET_ARCH_x86)
+#define PT_REGS_PARM6(ctx) ((ctx)->r9)
+#elif defined(__TARGET_ARCH_arm64)
+#define PT_REGS_PARM6(ctx) (((const struct user_pt_regs *)(ctx))->regs[5])
+#endif
+#endif
 
 /* ---- shared with the other objects (the loader reuses the fds) --------------------------------- */
 
@@ -48,7 +65,7 @@ struct {
 	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, 4096);
 	__type(key, u32);
-	__type(value, struct cass_loss);
+	__type(value, struct stasis_loss);
 } agent_loss SEC(".maps");
 
 struct {
@@ -114,8 +131,17 @@ struct {
 	__type(value, struct raw_args);
 } rawbuf SEC(".maps");
 
-/* an argument slot index kept in range (POL_MAX_ARGS is not a power of two, so it cannot be masked) */
-#define ARGI(i) ((i) >= POL_MAX_ARGS ? 0 : (i))
+/*
+ * An argument slot index kept in range (POL_MAX_ARGS is not a power of two, so it cannot be masked). Written
+ * in BPF assembly so the check is made on the very register that indexes: left to the compiler it can test
+ * one copy and use another, which the verifier rejects.
+ */
+_Static_assert(POL_MAX_ARGS == 5, "update arg_slot()");
+static __always_inline u32 arg_slot(u64 i)
+{
+	asm volatile("if %[i] < 5 goto +1; %[i] = 0;" : [i] "+r"(i));
+	return i;
+}
 
 #define PATH_HALF 1024
 struct pathbuf {
@@ -151,7 +177,7 @@ struct {
 	__type(value, u64);
 } rate SEC(".maps");
 
-const volatile struct cass_cfg cfg = {};
+const volatile struct stasis_cfg cfg = {};
 
 static __always_inline void bump(u32 which)
 {
@@ -205,9 +231,9 @@ static __always_inline void fill_proc(struct pol_proc *p, struct task_struct *t,
 	p->ppid = parent ? ns_tgid(parent) : 0;
 	*ns_parent = p->ppid;
 	p->auid = bpf_core_field_exists(t->loginuid) ? BPF_CORE_READ(t, loginuid.val) : 0xffffffffu;
-	p->cap_effective = BPF_CORE_READ(cred, cap_effective.val);
-	p->cap_permitted = BPF_CORE_READ(cred, cap_permitted.val);
-	p->cap_inheritable = BPF_CORE_READ(cred, cap_inheritable.val);
+	bpf_core_read(&p->cap_effective, sizeof(p->cap_effective), &cred->cap_effective);
+	bpf_core_read(&p->cap_permitted, sizeof(p->cap_permitted), &cred->cap_permitted);
+	bpf_core_read(&p->cap_inheritable, sizeof(p->cap_inheritable), &cred->cap_inheritable);
 	p->start_ns = bpf_core_field_exists(t->start_boottime) ? BPF_CORE_READ(t, start_boottime) : 0;
 	p->ns[NS_UTS] = BPF_CORE_READ(nsp, uts_ns, ns.inum);
 	p->ns[NS_IPC] = BPF_CORE_READ(nsp, ipc_ns, ns.inum);
@@ -301,6 +327,8 @@ __attribute__((noinline)) int build_path(struct pol_arg *a, u64 dentry_p, u64 vf
 	}
 	if (n > POL_ARG_STR - 1)
 		n = POL_ARG_STR - 1;
+	asm volatile("" : "+r"(n)); /* hide the clamp, so the mask below is kept for the verifier */
+	n &= POL_ARG_STR - 1;
 	bpf_probe_read_kernel(out, n, &pb->b[pos & (PATH_HALF - 1)]);
 	out[n & (POL_ARG_STR - 1)] = 0;
 	a->len = (u16)n;
@@ -417,7 +445,7 @@ static __always_inline void read_str(char *out, u16 *len, u64 ptr, int user)
 static __always_inline void fill_arg(const struct pol_hook *hk, struct pol_arg *a, int j, struct task_struct *task,
 				      const u64 *raw, int user)
 {
-	const struct pol_arg_cfg *c = &hk->args[ARGI(j)];
+	const struct pol_arg_cfg *c = &hk->args[arg_slot(j)];
 	u64 v = raw[c->idx & 7];
 	char *s = a->u.str;
 
@@ -505,6 +533,24 @@ static __always_inline void fill_arg(const struct pol_hook *hk, struct pol_arg *
 	default:
 		a->u.num = 0;
 	}
+}
+
+/*
+ * A global function, like the string comparisons below: the verifier checks it once, on its own, instead of
+ * once per argument slot on top of every path through the slots before it (which exhausts its budget). It
+ * looks its inputs up itself because a global function can only be handed scalars and plain memory.
+ */
+__attribute__((noinline)) int capture_arg(u32 j, int user)
+{
+	u32 zero = 0;
+	const struct pol_hook *hk = bpf_map_lookup_elem(&hook, &zero);
+	struct pol_event *ev = bpf_map_lookup_elem(&scratch, &zero);
+	struct raw_args *r = bpf_map_lookup_elem(&rawbuf, &zero);
+	if (!hk || !ev || !r || j >= POL_MAX_ARGS)
+		return 0;
+	u32 slot = arg_slot(j);
+	fill_arg(hk, &ev->arg[slot], slot, (struct task_struct *)bpf_get_current_task(), r->v, user);
+	return 0;
 }
 
 /* ---- matching -------------------------------------------------------------------------------------- */
@@ -617,26 +663,24 @@ static long val_cb(u64 i, void *data)
 	return 0;
 }
 
-struct sctx {
-	const struct pol_hook *hk;
-	struct pol_event *ev;
-	struct task_struct *task;
-	u32 tgid;
-	int exe_len;
-	int matched;
-	int fail;
-	u32 which;
-	const struct pol_sel *sel;
-};
-
-static long match_cb(u64 i, void *data)
+/* Selector and match indexes, masked in BPF assembly for the reason given at arg_slot(). */
+_Static_assert(POL_MAX_SEL == 4 && POL_MAX_MATCH == 4, "update index4()");
+static __always_inline u32 index4(u64 i)
 {
-	struct sctx *c = data;
-	const struct pol_sel *s = c->sel;
-	if (i >= s->nmatch)
-		return 1;
-	const struct pol_match *m = &s->match[i & (POL_MAX_MATCH - 1)];
-	const struct pol_arg *a = &c->ev->arg[ARGI(m->arg)];
+	asm volatile("%[i] &= 3;" : [i] "+r"(i));
+	return i;
+}
+
+/* One matchArgs entry of selector `si`. Global, so its value loop is verified once. */
+__attribute__((noinline)) int match_arg(u32 si, u32 mi)
+{
+	u32 zero = 0;
+	const struct pol_hook *hk = bpf_map_lookup_elem(&hook, &zero);
+	struct pol_event *ev = bpf_map_lookup_elem(&scratch, &zero);
+	if (!hk || !ev || si >= POL_MAX_SEL || mi >= POL_MAX_MATCH)
+		return 0;
+	const struct pol_match *m = &hk->sel[index4(si)].match[index4(mi)];
+	const struct pol_arg *a = &ev->arg[arg_slot(m->arg)];
 	int hit = 0;
 
 	if (m->op == OP_SPORTPRIV || m->op == OP_DPORTPRIV) {
@@ -647,44 +691,45 @@ static long match_cb(u64 i, void *data)
 		bpf_loop(m->nvals, val_cb, &v, 0);
 		hit = v.hit;
 	}
-	if (hit == (m->neg ? 1 : 0)) {
-		c->fail = 1;
-		return 1;
-	}
-	return 0;
+	return hit != (m->neg ? 1 : 0);
 }
 
-static __always_inline int exe_path(struct sctx *c, struct pol_arg **s, int *len)
+/* The path of the running program, left in exescratch. Its length, or negative if it cannot be read. */
+__attribute__((noinline)) int capture_exe(void)
 {
 	u32 zero = 0;
 	struct pol_arg *e = bpf_map_lookup_elem(&exescratch, &zero);
 	if (!e)
 		return -1;
-	if (c->exe_len == -2) {
-		struct task_struct *t = c->task; /* BPF_CORE_READ on c->task would relocate our own struct */
-		struct mm_struct *mm = BPF_CORE_READ(t, mm);
-		struct file *f = mm ? BPF_CORE_READ(mm, exe_file) : 0;
-		c->exe_len = f ? path_of_file(f, e) : -1;
-	}
-	*s = e;
-	*len = c->exe_len;
-	return c->exe_len < 0 ? -1 : 0;
+	struct task_struct *t = (struct task_struct *)bpf_get_current_task();
+	struct mm_struct *mm = BPF_CORE_READ(t, mm);
+	struct file *f = mm ? BPF_CORE_READ(mm, exe_file) : 0;
+	return f ? path_of_file(f, e) : -1;
 }
 
-static __always_inline int sel_passes(struct sctx *c, const struct pol_sel *s)
+/*
+ * Does every filter of selector `si` pass for this call? Global like capture_arg(): each selector is then one
+ * opaque call to the verifier, not a multiplication of the paths through the selectors before it.
+ */
+__attribute__((noinline)) int sel_passes(u32 si, u32 tgid)
 {
-	struct pol_event *ev = c->ev;
+	u32 zero = 0;
+	const struct pol_hook *hk = bpf_map_lookup_elem(&hook, &zero);
+	struct pol_event *ev = bpf_map_lookup_elem(&scratch, &zero);
+	if (!hk || !ev || si >= POL_MAX_SEL)
+		return 0;
+	const struct pol_sel *s = &hk->sel[index4(si)];
 
 	if (s->npids || s->pid_follow) {
 		int in = 0;
 		for (int i = 0; i < POL_MAX_PIDS; i++) {
 			if (i >= s->npids)
 				break;
-			if (s->pids[i] == c->tgid)
+			if (s->pids[i] == tgid)
 				in = 1;
 		}
 		if (!in && s->follow_bit) {
-			u64 *f = bpf_map_lookup_elem(&follow, &c->tgid);
+			u64 *f = bpf_map_lookup_elem(&follow, &tgid);
 			if (f && (*f & s->follow_bit))
 				in = 1;
 		}
@@ -714,10 +759,9 @@ static __always_inline int sel_passes(struct sctx *c, const struct pol_sel *s)
 			return 0;
 	}
 	if (s->nbins) {
-		struct pol_arg *exe = 0;
-		int elen = 0;
 		int hit = 0;
-		if (!exe_path(c, &exe, &elen)) {
+		struct pol_arg *exe = capture_exe() >= 0 ? bpf_map_lookup_elem(&exescratch, &zero) : 0;
+		if (exe) {
 			for (int i = 0; i < POL_MAX_BIN; i++) {
 				if (i >= s->nbins)
 					break;
@@ -728,28 +772,13 @@ static __always_inline int sel_passes(struct sctx *c, const struct pol_sel *s)
 		if (hit == (s->bin_neg ? 1 : 0))
 			return 0;
 	}
-	if (s->nmatch) {
-		c->sel = s;
-		c->fail = 0;
-		bpf_loop(s->nmatch, match_cb, c, 0);
-		if (c->fail)
+	for (int i = 0; i < POL_MAX_MATCH; i++) {
+		if (i >= s->nmatch)
+			break;
+		if (!match_arg(si, i))
 			return 0;
 	}
 	return 1;
-}
-
-static long sel_cb(u64 i, void *data)
-{
-	struct sctx *c = data;
-	if (i >= c->hk->nsel)
-		return 1;
-	const struct pol_sel *s = &c->hk->sel[i & (POL_MAX_SEL - 1)];
-	if (sel_passes(c, s)) {
-		c->matched = 1;
-		c->which = (u32)i;
-		return 1;
-	}
-	return 0;
 }
 
 /* ---- one call ---------------------------------------------------------------------------------------- */
@@ -777,26 +806,34 @@ static __always_inline int run(u64 *raw, int user, int may_override)
 	for (int j = 0; j < POL_MAX_ARGS; j++) {
 		if (j >= hk->nargs)
 			break;
-		fill_arg(hk, &ev->arg[j], j, task, raw, user);
+		capture_arg(j, user);
 	}
 
-	struct sctx c = { .hk = hk, .ev = ev, .task = task, .tgid = tgid, .exe_len = -2, .matched = 0, .which = 0xff };
+	u32 which = 0xff;
 	if (hk->nsel) {
-		bpf_loop(hk->nsel, sel_cb, &c, 0);
-		if (!c.matched)
+		/* selectors are tried in order and the first that matches decides */
+		for (u32 i = 0; i < POL_MAX_SEL; i++) {
+			if (i >= hk->nsel)
+				break;
+			if (sel_passes(i, tgid)) {
+				which = i;
+				break;
+			}
+		}
+		if (which == 0xff)
 			return 0;
 	}
 
 	u32 acts = 0;
 	s32 sig = 0, err = 0;
 	u32 post = 1;
-	if (c.which != 0xff) {
-		const struct pol_sel *s = &hk->sel[c.which & (POL_MAX_SEL - 1)];
+	if (which != 0xff) {
+		const struct pol_sel *s = &hk->sel[which & (POL_MAX_SEL - 1)];
 		acts = s->actions;
 		sig = s->signal;
 		err = s->override_err;
 		if (s->rate_sec) {
-			u64 key = ((u64)tgid << 8) | c.which;
+			u64 key = ((u64)tgid << 8) | which;
 			u64 now = bpf_ktime_get_ns();
 			u64 *last = bpf_map_lookup_elem(&rate, &key);
 			if (last && now - *last < (u64)s->rate_sec * 1000000000ULL)
@@ -836,7 +873,7 @@ static __always_inline int run(u64 *raw, int user, int may_override)
 		ev->h.pad = HF_HARD | (acted ? HF_DENIED : 0);
 		bpf_get_current_comm(ev->h.comm, sizeof(ev->h.comm));
 		ev->hook_id = hk->hook_id;
-		ev->sel = (u8)c.which;
+		ev->sel = (u8)which;
 		ev->acted = (u8)acted;
 		ev->nargs = hk->nargs > POL_MAX_ARGS ? POL_MAX_ARGS : hk->nargs;
 		ev->ret = (s64)raw[POL_RET];
@@ -844,9 +881,9 @@ static __always_inline int run(u64 *raw, int user, int may_override)
 		if (bpf_ringbuf_output(&rb, ev, offsetof(struct pol_event, arg) + n * sizeof(struct pol_arg), 0)) {
 			bump(STAT_DROPPED);
 			if (root) {
-				struct cass_loss *l = bpf_map_lookup_elem(&agent_loss, &root);
+				struct stasis_loss *l = bpf_map_lookup_elem(&agent_loss, &root);
 				if (!l) {
-					struct cass_loss zero = {};
+					struct stasis_loss zero = {};
 					bpf_map_update_elem(&agent_loss, &root, &zero, BPF_NOEXIST);
 					l = bpf_map_lookup_elem(&agent_loss, &root);
 				}

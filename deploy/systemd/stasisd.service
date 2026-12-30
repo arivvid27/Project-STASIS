@@ -1,37 +1,37 @@
-# CASSANDRA: guards AI agents running on this host (freeze -> audit -> resume or seal evidence).
+# Stasis: guards AI agents running on this host (freeze -> audit -> resume or seal evidence).
 #
 # Privilege split (see docs/deployment.md):
-#   cassandra-ebpf (kernel probes)  CAP_BPF + CAP_PERFMON      - it drops everything else once attached
-#   cassandra (supervisor)          CAP_KILL + CAP_SYS_PTRACE  - it drops BPF/PERFMON after starting the helper
+#   stasis-ebpf (kernel probes)  CAP_BPF + CAP_PERFMON      - it drops everything else once attached
+#   stasis (supervisor)          CAP_KILL + CAP_SYS_PTRACE  - it drops BPF/PERFMON after starting the helper
 # The unit grants all four; each process then keeps only its own pair. Nothing runs as root.
 [Unit]
-Description=CASSANDRA agent containment daemon
-Documentation=file:///opt/cassandra/share/docs/deployment.md
+Description=Stasis: Kernel-level stasis for rogue AI agents.
+Documentation=file:///opt/stasis/share/docs/deployment.md
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=notify
 NotifyAccess=main
-User=cassandra
-Group=cassandra
-EnvironmentFile=-/etc/cassandra/cassandra.env
-Environment=CASSANDRA_VAULT_DIR=/var/lib/cassandra/vault
-Environment=CASSANDRA_LICENSE=/etc/cassandra/license.json
-Environment=CASSANDRA_EBPF_NO_SUDO=1
-Environment=HOME=/var/lib/cassandra
-Environment=XDG_STATE_HOME=/var/lib/cassandra/state
+User=stasis
+Group=stasis
+EnvironmentFile=-/etc/stasis/stasis.env
+Environment=STASIS_VAULT_DIR=/var/lib/stasis/vault
+Environment=STASIS_LICENSE=/etc/stasis/license.json
+Environment=STASIS_EBPF_NO_SUDO=1
+Environment=HOME=/var/lib/stasis
+Environment=XDG_STATE_HOME=/var/lib/stasis/state
 # The "+" prefix runs this one line with full privileges (the rest of the unit stays hardened): it mounts
 # bpffs if needed and creates the directory the helper pins its probes in, so the kernel keeps enforcing
-# the deny rules if the daemon dies or is stopped. `cassandra --ebpf-release` removes them.
-ExecStartPre=+/bin/sh -c 'mountpoint -q /sys/fs/bpf || mount -t bpf bpf /sys/fs/bpf; mkdir -p /sys/fs/bpf/cassandra; chown cassandra:cassandra /sys/fs/bpf/cassandra; chmod 0700 /sys/fs/bpf/cassandra'
-ExecStart=/opt/cassandra/cassandra --auto-discover --ebpf --ebpf-persist --policy /etc/cassandra/policies --policy-reload 10
+# the deny rules if the daemon dies or is stopped. `stasis --ebpf-release` removes them.
+ExecStartPre=+/bin/sh -c 'mountpoint -q /sys/fs/bpf || mount -t bpf bpf /sys/fs/bpf; mkdir -p /sys/fs/bpf/stasis; chown stasis:stasis /sys/fs/bpf/stasis; chmod 0700 /sys/fs/bpf/stasis'
+ExecStart=/opt/stasis/stasis --auto-discover --ebpf --ebpf-persist --policy /etc/stasis/policies --policy-reload 10
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=5
 WatchdogSec=60
 TimeoutStopSec=30
-# Frozen agents stay frozen if the daemon stops: stopping CASSANDRA never resumes anything.
+# Frozen agents stay frozen if the daemon stops: stopping Stasis never resumes anything.
 KillMode=mixed
 
 # --- privileges ------------------------------------------------------------------------------
@@ -46,11 +46,11 @@ ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=yes
 PrivateDevices=yes
-# /var/lib/cassandra holds the quarantine vault and the trial/license state; logs go to the journal.
-StateDirectory=cassandra
+# /var/lib/stasis holds the quarantine vault and the trial/license state; logs go to the journal.
+StateDirectory=stasis
 StateDirectoryMode=0700
-ReadWritePaths=-/var/lib/cassandra/vault -/var/lib/cassandra/state -/sys/fs/bpf/cassandra
-ConfigurationDirectory=cassandra
+ReadWritePaths=-/var/lib/stasis/vault -/var/lib/stasis/state -/sys/fs/bpf/stasis
+ConfigurationDirectory=stasis
 
 # --- kernel and system -----------------------------------------------------------------------
 ProtectKernelModules=yes

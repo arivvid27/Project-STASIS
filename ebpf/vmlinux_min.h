@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * The few kernel types cassandra-hard.bpf.c reads, declared by hand. With preserve_access_index
+ * The few kernel types stasis-hard.bpf.c reads, declared by hand. With preserve_access_index
  * every field access is a CO-RE relocation that libbpf resolves against the running kernel's BTF
  * by name, so only the names and the field types must be right, not the offsets or the rest of
  * the struct. This avoids needing bpftool (and a full vmlinux.h) on the build host.
  */
-#ifndef CASSANDRA_VMLINUX_MIN_H
-#define CASSANDRA_VMLINUX_MIN_H
+#ifndef STASIS_VMLINUX_MIN_H
+#define STASIS_VMLINUX_MIN_H
 
 #include <linux/types.h>
 #include <linux/bpf.h>
@@ -21,6 +21,7 @@ typedef long long s64;
 #pragma clang attribute push(__attribute__((preserve_access_index)), apply_to = record)
 
 typedef struct { u32 val; } kuid_t;
+/* u64 val since Linux 6.3, u32 cap[2] before: read the whole field, never a member of it. */
 typedef struct { u64 val; } kernel_cap_t;
 
 struct qstr {

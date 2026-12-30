@@ -1,7 +1,7 @@
-"""Project CASSANDRA core: System 1 (Trace Tripwire) and System 2 (Forensic Grand Jury)."""
+"""Stasis core: System 1 (Trace Tripwire) and System 2 (Forensic Grand Jury)."""
 
 from .audit_engine import AuditEngine, AuditResult, AuditVerdict
-from .cassandra_core import CassandraCore, RiskAssessment
+from .stasis_core import StasisCore, RiskAssessment
 from .config import Settings
 from .heuristics import HeuristicScorer
 from .orchestrator import Incident, Orchestrator, SwarmOrchestrator, TelemetryEvent
@@ -11,7 +11,7 @@ __all__ = [
     "AuditEngine",
     "AuditResult",
     "AuditVerdict",
-    "CassandraCore",
+    "StasisCore",
     "HeuristicScorer",
     "Incident",
     "Orchestrator",

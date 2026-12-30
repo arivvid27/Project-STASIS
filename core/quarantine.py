@@ -36,7 +36,7 @@ import psutil
 
 from .vault_crypto import KEY_FILE, IncidentSealer
 
-log = logging.getLogger("cassandra")
+log = logging.getLogger("stasis")
 
 GENESIS = "genesis"
 MANIFEST = "MANIFEST.sha256"

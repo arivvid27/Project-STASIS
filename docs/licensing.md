@@ -1,6 +1,6 @@
 # Licensing (offline)
 
-CASSANDRA runs without a license: a clone or a release starts in **open mode** (every feature, no agent
+Stasis runs without a license: a clone or a release starts in **open mode** (every feature, no agent
 cap). The licensing machinery is intact and optional. A license is a small JSON file signed with your
 private key, every copy carries the matching public key, and the check needs no internet and no server.
 
@@ -9,9 +9,9 @@ private key, every copy carries the matching public key, and the check needs no 
 | No license file | open mode: runs, everything on |
 | Valid license | used as before: its feature list, agent cap, machine binding and expiry apply, the dashboard shows the licensee |
 | Invalid, expired, altered, wrong-machine or used-up trial license | open mode, with the reason shown by `--license-info` |
-| `CASSANDRA_REQUIRE_LICENSE=1` | the strict gate: no valid license, no guard (lock screen, exit code 4), exactly the old behaviour |
+| `STASIS_REQUIRE_LICENSE=1` | the strict gate: no valid license, no guard (lock screen, exit code 4), exactly the old behaviour |
 
-Set `CASSANDRA_REQUIRE_LICENSE=1` in the service environment of any deployment that must refuse to run
+Set `STASIS_REQUIRE_LICENSE=1` in the service environment of any deployment that must refuse to run
 unlicensed (a commercial build, a customer-facing image). Evaluation itself (`license.evaluate`) is
 unchanged and always strict; open mode is applied on top of it in `activate`/`current`.
 
@@ -40,13 +40,13 @@ grant is delivered:
 3. You issue a $0 license with the generator, for example:
 
    ```bash
-   uv run python tools/license_gen.py issue --key ~/.cassandra-license/signing.key --type commercial \
+   uv run python tools/license_gen.py issue --key ~/.stasis-license/signing.key --type commercial \
        --licensee "University of X" --contact researcher@x.edu --expires 2027-08-31 --any-machine \
        --max-agents 5 --out univ-x.license.json
    ```
 
    Use a one-year `--expires` and renew it: offline licenses cannot be revoked, so expiry is how you
-   withdraw one. The ledger (`~/.cassandra-license/issued.jsonl`) records who got what.
+   withdraw one. The ledger (`~/.stasis-license/issued.jsonl`) records who got what.
 
 Individuals covered by the personal free tier do not need a license file to run (open mode); issue one the
 same way (or a trial) when they ask for a written grant or want a cap or expiry recorded.
@@ -73,7 +73,7 @@ source. It holds no secret (the private key is a separate file), so keeping it o
 preference, not a security measure; the format is also visible in `core/license.py`. Because git no
 longer tracks it, back it up yourself (a private repo or an encrypted copy beside your signing key).
 
-- It finds `core/` through its own location. To run it from elsewhere, set `CASSANDRA_REPO=/path/to/checkout`.
+- It finds `core/` through its own location. To run it from elsewhere, set `STASIS_REPO=/path/to/checkout`.
 - `core/license_pubkey.py` (your **public** key) must stay in git: every build needs it.
 - The test suite does not need the generator (it signs its own test licenses); the three tests that
   exercise the generator are skipped when the file is absent.
@@ -82,20 +82,20 @@ longer tracks it, back it up yourself (a private repo or an encrypted copy besid
 
 ```bash
 # 1. Create your signing key OUTSIDE this repo, and write the public half into core/license_pubkey.py
-uv run python tools/license_gen.py keygen --out ~/.cassandra-license/signing.key --install --passphrase
+uv run python tools/license_gen.py keygen --out ~/.stasis-license/signing.key --install --passphrase
 
-# 2. Back up ~/.cassandra-license/signing.key. If you lose it you cannot issue licenses that
-#    existing builds accept; if it leaks, anyone can. Rebuild and ship CASSANDRA after --install.
+# 2. Back up ~/.stasis-license/signing.key. If you lose it you cannot issue licenses that
+#    existing builds accept; if it leaks, anyone can. Rebuild and ship Stasis after --install.
 ```
 
 Until step 1 is done, every copy refuses to start (there is no key to check against). The private
-key is never read by CASSANDRA and must never be committed or shipped.
+key is never read by Stasis and must never be committed or shipped.
 
 ## Issuing licenses
 
 ```bash
-# Commercial, tied to the customer's machine (they run `cassandra --machine-id` and send you the hash)
-uv run python tools/license_gen.py issue --key ~/.cassandra-license/signing.key --type commercial \
+# Commercial, tied to the customer's machine (they run `stasis --machine-id` and send you the hash)
+uv run python tools/license_gen.py issue --key ~/.stasis-license/signing.key --type commercial \
     --licensee "Acme Ltd" --contact ops@acme.example --expires 2027-12-31 \
     --machine 3f9c...e1 --features tui,ebpf,vault_encryption --max-agents 10 --out acme.license.json
 
@@ -115,10 +115,10 @@ uv run python tools/license_gen.py issue --key ~/.cassandra-license/signing.key 
 | `--expires YYYY-MM-DD` / `--perpetual` | Commercial: last valid day (UTC, end of day) or no expiry. One is required, so a perpetual license is never an accident |
 | `--days N` | Trial length counted from first run (default 30) |
 | `--use-by YYYY-MM-DD` | Trial: the first run must happen by this date |
-| `--machine HASH` / `--any-machine` | Bind to one host's id (`cassandra --machine-id`), or explicitly do not. Commercial licenses must say which |
+| `--machine HASH` / `--any-machine` | Bind to one host's id (`stasis --machine-id`), or explicitly do not. Commercial licenses must say which |
 | `--features a,b` | Any of `tui`, `ebpf`, `vault_encryption` (default: all) |
 | `--max-agents N` | Cap on agents guarded at once (default unlimited) |
-| `--ledger FILE` | Every issued license is appended here (default `~/.cassandra-license/issued.jsonl`) |
+| `--ledger FILE` | Every issued license is appended here (default `~/.stasis-license/issued.jsonl`) |
 
 Other commands: `inspect FILE` (contents + signature), `verify FILE` (would it be accepted here and
 now?), `machine-id`.
@@ -128,13 +128,13 @@ often identical in cloned VM images or containers, so for those use `--any-machi
 
 ## What the customer does
 
-Put the file at `~/.config/cassandra/license.json`, or set `CASSANDRA_LICENSE=/path/to/file`, or pass
-`--license FILE`. Check it with `cassandra --license-info`.
+Put the file at `~/.config/stasis/license.json`, or set `STASIS_LICENSE=/path/to/file`, or pass
+`--license FILE`. Check it with `stasis --license-info`.
 
 ## What happens without a valid license (strict mode only)
 
 In the default open mode nothing happens: an absent or invalid license is not an error (`--license-info` shows
-`OPEN (...)` and why). With `CASSANDRA_REQUIRE_LICENSE=1`, any guarding command prints a full-screen **flashing** red/white screen with a message in the centre
+`OPEN (...)` and why). With `STASIS_REQUIRE_LICENSE=1`, any guarding command prints a full-screen **flashing** red/white screen with a message in the centre
 (why, your contact lines, and the machine id), then exits with code 4. It flashes at 1 Hz and any
 key dismisses it; without a terminal (pipes, CI) the same text is printed once. **Set your contact
 details** in `core/license.py`:
@@ -158,8 +158,8 @@ Features: `--tui` needs `tui`, `--ebpf` needs `ebpf`, `--init-vault` needs `vaul
 ## Trial details
 
 The trial file does not hold a start date. The first run writes a record, signed with an HMAC keyed
-to the license (and the machine, if bound), to two places: `~/.local/state/cassandra/` (or
-`$XDG_STATE_HOME`) and `~/.cassandra/`. Each later start reads both, uses the earliest first-run time
+to the license (and the machine, if bound), to two places: `~/.local/state/stasis/` (or
+`$XDG_STATE_HOME`) and `~/.stasis/`. Each later start reads both, uses the earliest first-run time
 and the latest last-seen time, and:
 
 - ends the trial at first run + `trial_days`;
@@ -175,7 +175,7 @@ How to stress every case (valid, free, expired, tampered, missing, trial) is in 
 
 
 The test suite generates a throwaway key, issues itself an all-features license and sets
-`CASSANDRA_REQUIRE_LICENSE=1` (`tests/conftest.py`), so it exercises the real, strict check rather than the
+`STASIS_REQUIRE_LICENSE=1` (`tests/conftest.py`), so it exercises the real, strict check rather than the
 open fallback. `tests/test_open_mode.py` covers the fallback. The one switch that changes behaviour is
-`CASSANDRA_REQUIRE_LICENSE`; there is no separate "skip the check" variable, and a strict deployment must set it
+`STASIS_REQUIRE_LICENSE`; there is no separate "skip the check" variable, and a strict deployment must set it
 in an environment the agent cannot change.

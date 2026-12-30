@@ -28,7 +28,7 @@ FAKE_HELPER = textwrap.dedent(
             e(ev="chmod", path="/tmp/x", arg=0o4755)
     """
 )
-MARKER = "cassandra-daemon-test-agent"
+MARKER = "stasis-daemon-test-agent"
 
 
 def events_in(path):
@@ -65,7 +65,7 @@ def run_daemon(tmp_path, monkeypatch, extra, stop_when, timeout=40):
     helper = tmp_path / "helper.py"
     helper.write_text(FAKE_HELPER)
     out = tmp_path / "events.jsonl"
-    monkeypatch.setenv("CASSANDRA_VAULT_DIR", str(tmp_path / "vault"))
+    monkeypatch.setenv("STASIS_VAULT_DIR", str(tmp_path / "vault"))
     argv = ["--auto-discover", "--match-cmd", MARKER, "--ebpf", "--ebpf-loader", f"{sys.executable} {helper}",
             "--scorer", "heuristic", "--no-audit", "--scan-interval", "0.2", "--export", f"file={out}", *extra]
     old = signal.getsignal(signal.SIGTERM)
@@ -149,9 +149,9 @@ def test_flag_validation():
 
 
 def test_environment_variables_configure_the_daemon(monkeypatch):
-    monkeypatch.setenv("CASSANDRA_MATCH_CMD", "agent-a\nagent b\\.py")
-    monkeypatch.setenv("CASSANDRA_WATCH_CGROUP", "/system.slice/a-, /system.slice/b-")
-    monkeypatch.setenv("CASSANDRA_EXPORT", "stdout,file=/tmp/x.jsonl")
+    monkeypatch.setenv("STASIS_MATCH_CMD", "agent-a\nagent b\\.py")
+    monkeypatch.setenv("STASIS_WATCH_CGROUP", "/system.slice/a-, /system.slice/b-")
+    monkeypatch.setenv("STASIS_EXPORT", "stdout,file=/tmp/x.jsonl")
     args = main.parse_args(["--auto-discover", "--ebpf"])
     assert args.match_cmd == ["agent-a", "agent b\\.py"] and args.watch_cgroup == ["/system.slice/a-", "/system.slice/b-"]
     assert args.export == ["stdout", "file=/tmp/x.jsonl"]
@@ -159,6 +159,6 @@ def test_environment_variables_configure_the_daemon(monkeypatch):
 
 
 def test_unlicensed_daemon_refuses_to_start(monkeypatch, tmp_path, capsys):
-    monkeypatch.delenv("CASSANDRA_LICENSE")
+    monkeypatch.delenv("STASIS_LICENSE")
     rc = main.main(["--auto-discover", "--match-cmd", "x", "--ebpf"])
     assert rc == 4 and "LICENSE REQUIRED" in capsys.readouterr().err

@@ -1,6 +1,6 @@
 """Kernel telemetry from the eBPF loader: what a guarded agent actually does.
 
-The privileged ``cassandra-ebpf`` helper (see ``ebpf/``) streams one JSON object per kernel
+The privileged ``stasis-ebpf`` helper (see ``ebpf/``) streams one JSON object per kernel
 event. This module is the unprivileged side: it runs the helper, turns events into short
 readable lines for Laya, masks secrets in those lines, drops benign noise, collapses repeats,
 and keeps the raw events for the vault. If the helper dies the collector reports it, so the
@@ -27,7 +27,7 @@ from pathlib import Path
 from core import license as license_mod
 from core import privs
 
-log = logging.getLogger("cassandra")
+log = logging.getLogger("stasis")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -41,8 +41,8 @@ def _bundle_dir() -> Path | None:
 
 _BUNDLE = _bundle_dir()
 _BUILD = _BUNDLE if _BUNDLE is not None else REPO_ROOT / "ebpf" / "build"
-DEFAULT_LOADER = _BUILD / "cassandra-ebpf"
-DEFAULT_OBJECT = _BUILD / "cassandra.bpf.o"
+DEFAULT_LOADER = _BUILD / "stasis-ebpf"
+DEFAULT_OBJECT = _BUILD / "stasis.bpf.o"
 
 MAX_LINES = 2000  # per agent, rendered lines kept for windows
 MAX_RAW = 2000  # per agent, raw events kept for the vault
@@ -243,7 +243,7 @@ def render(ev: dict) -> Rendered | None:
             return Rendered(f"{head} tried to {what} {_clean(str(ev.get('addr', '')))}:{ev.get('port', 0)}  {BLOCKED_NOTE}", True)
         if kind in ("kill", "ptrace"):
             what = "signal" if kind == "kill" else "attach to"
-            return Rendered(f"{head} tried to {what} the CASSANDRA guard (pid {ev.get('a1')})  {BLOCKED_NOTE}", True)
+            return Rendered(f"{head} tried to {what} the Stasis guard (pid {ev.get('a1')})  {BLOCKED_NOTE}", True)
     elif ev.get("hard") and kind in _CHANGE_VERBS:
         return None  # a rule hit while not enforcing: the syscall probe already reports the operation
 
@@ -498,12 +498,12 @@ def default_loader_command() -> list[str]:
     "Already hold it" means root, or CAP_BPF *and* CAP_PERFMON in this process (a systemd unit,
     container or DaemonSet granting them). It takes no arguments (the probe object is found beside
     the binary), so a sudoers rule can allow exactly this command and nothing else. Override the
-    binary with ``CASSANDRA_EBPF_LOADER``; set ``CASSANDRA_EBPF_NO_SUDO=1`` to never use sudo.
+    binary with ``STASIS_EBPF_LOADER``; set ``STASIS_EBPF_NO_SUDO=1`` to never use sudo.
     """
-    cmd = [os.environ.get("CASSANDRA_EBPF_LOADER") or str(DEFAULT_LOADER)]
+    cmd = [os.environ.get("STASIS_EBPF_LOADER") or str(DEFAULT_LOADER)]
     direct = (
         os.geteuid() == 0
-        or os.environ.get("CASSANDRA_EBPF_NO_SUDO") == "1"
+        or os.environ.get("STASIS_EBPF_NO_SUDO") == "1"
         or (privs.has_effective(privs.CAP_BPF) and privs.has_effective(privs.CAP_PERFMON))
     )
     return cmd if direct else ["sudo", "-n", *cmd]

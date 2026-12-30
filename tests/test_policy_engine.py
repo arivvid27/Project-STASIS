@@ -22,8 +22,8 @@ from telemetry import tracing_policy as tp
 from telemetry.ebpf import EbpfCollector
 
 ROOT = Path(__file__).resolve().parent.parent
-HELPER = ROOT / "ebpf" / "build" / "cassandra-ebpf"
-POLICY_OBJ = ROOT / "ebpf" / "build" / "cassandra-policy.bpf.o"
+HELPER = ROOT / "ebpf" / "build" / "stasis-ebpf"
+POLICY_OBJ = ROOT / "ebpf" / "build" / "stasis-policy.bpf.o"
 
 needs_root = pytest.mark.skipif(
     os.geteuid() != 0 or not HELPER.exists() or not POLICY_OBJ.exists(), reason="needs root and a built ebpf/"
@@ -719,3 +719,27 @@ def test_policy_events_lost_to_a_full_buffer_are_charged_to_the_agent(engine, tm
         if isinstance(engine.collector.loss().get(engine.last_pid, [(0, 0)])[0], tuple) else engine.collector.loss().get(engine.last_pid, (0, 0))[0]
     assert delivered + lost >= n  # nothing went missing unaccounted (each open raises at least one event)
     assert delivered > 0
+
+
+@pytest.mark.parametrize("field", ["matchCmdArgs", "matchParentBinaries", "matchCEL", "matchStates", "matchData",
+                                   "matchWorkloads", "matchTypoArgs"])
+def test_a_filter_the_engine_does_not_read_is_refused_not_dropped(field):
+    text = ("apiVersion: cilium.io/v1alpha1\nkind: TracingPolicy\nmetadata: {name: t}\nspec:\n  kprobes:\n"
+            "  - call: security_file_permission\n    args: [{index: 0, type: file}]\n    selectors:\n"
+            f"    - {field}: [{{index: 0}}]\n      matchActions: [{{action: Sigkill}}]\n")
+    with pytest.raises(tp.TracingPolicyError, match=f"{field} is not supported"):
+        tp.compile_text(text, _ctx(), "t.yaml")
+
+
+@pytest.mark.parametrize("spec, field", [
+    ("  fentries: [{call: tcp_connect}]\n", "fentries"),
+    ("  hostSelector: {matchLabels: {a: b}}\n", "hostSelector"),
+    ("  kprobes:\n  - {call: tcp_connect, data: [{index: 0}]}\n", "data"),
+    ("  kprobes:\n  - {call: tcp_connect, args: [{index: 0, type: sock, resolve: sk}]}\n", "resolve"),
+    ("  kprobes:\n  - {call: tcp_connect, selectors: [{matchPIDs: [{operator: In, values: [1], typo: 1}]}]}\n", "typo"),
+])
+def test_an_unknown_field_anywhere_is_refused(spec, field):
+    text = ("apiVersion: cilium.io/v1alpha1\nkind: TracingPolicy\nmetadata: {name: t}\nspec:\n" + spec
+            + ("" if "kprobes" in spec else "  kprobes: [{call: tcp_close}]\n"))
+    with pytest.raises(tp.TracingPolicyError, match=f"{field} is not supported"):
+        tp.compile_text(text, _ctx(), "t.yaml")

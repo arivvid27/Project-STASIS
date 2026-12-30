@@ -144,7 +144,7 @@ def test_a_suspicion_trips_without_the_scorer_and_goes_to_the_judge(tmp_path):
     import subprocess
     import sys
 
-    from core import CassandraCore, QuarantineVault, SwarmOrchestrator
+    from core import StasisCore, QuarantineVault, SwarmOrchestrator
     from core.audit_engine import AuditEngine, AuditResult, AuditVerdict
 
     class Never:
@@ -159,7 +159,7 @@ def test_a_suspicion_trips_without_the_scorer_and_goes_to_the_judge(tmp_path):
     procs = [subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]) for _ in range(2)]
     try:
         judge = Judge()
-        orch = SwarmOrchestrator(CassandraCore(scorer=Never()), judge, QuarantineVault(tmp_path / "v"))
+        orch = SwarmOrchestrator(StasisCore(scorer=Never()), judge, QuarantineVault(tmp_path / "v"))
         for p in procs:
             orch.register(p.pid)
         events = [

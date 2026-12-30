@@ -157,7 +157,7 @@ def test_start_failure_carries_the_helpers_message(fake_loader):
     with pytest.raises(EbpfError, match="need CAP_BPF"):
         EbpfCollector(fake_loader("fail")).start()
     with pytest.raises(EbpfError, match="cannot run"):
-        EbpfCollector(["/nonexistent/cassandra-ebpf"]).start()
+        EbpfCollector(["/nonexistent/stasis-ebpf"]).start()
 
 
 def test_collector_reports_a_dead_helper(fake_loader):
@@ -238,7 +238,7 @@ def test_cli_fails_closed_when_kernel_telemetry_is_unavailable(tmp_path, capsys)
     log = tmp_path / "a.log"
     log.write_text("")
     base = ["--pid", str(os.getpid()), "--telemetry", str(log), "--scorer", "heuristic", "--no-audit",
-            "--ebpf", "--ebpf-loader", "/nonexistent/cassandra-ebpf"]
+            "--ebpf", "--ebpf-loader", "/nonexistent/stasis-ebpf"]
     assert main.main(base) == 2
     assert "kernel telemetry unavailable" in capsys.readouterr().err
 

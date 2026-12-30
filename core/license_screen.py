@@ -24,7 +24,7 @@ _WHITE = "\x1b[107;31m"  # red on white
 def message_lines(status: Status) -> list[str]:
     machine = machine_hash()
     lines = [
-        "CASSANDRA",
+        "STASIS",
         "LICENSE REQUIRED",
         "",
         status.reason[:200],
@@ -32,7 +32,7 @@ def message_lines(status: Status) -> list[str]:
         *CONTACT_LINES,
     ]
     if machine:
-        lines += ["", f"machine id: {machine[:16]}  (cassandra --machine-id prints the full value)"]
+        lines += ["", f"machine id: {machine[:16]}  (stasis --machine-id prints the full value)"]
     return lines
 
 

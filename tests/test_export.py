@@ -114,7 +114,7 @@ def test_webhook_signs_and_authenticates(monkeypatch):
     class H(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
-            seen.append((self.headers.get("Authorization"), self.headers.get("X-Cassandra-Signature"), body))
+            seen.append((self.headers.get("Authorization"), self.headers.get("X-Stasis-Signature"), body))
             self.send_response(204 if len(seen) > 1 else 500)  # first delivery fails: must be retried
             self.end_headers()
 
@@ -123,7 +123,7 @@ def test_webhook_signs_and_authenticates(monkeypatch):
 
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    env = {"CASSANDRA_EXPORT_WEBHOOK_TOKEN": "tok", "CASSANDRA_EXPORT_WEBHOOK_SECRET": "s3cret"}
+    env = {"STASIS_EXPORT_WEBHOOK_TOKEN": "tok", "STASIS_EXPORT_WEBHOOK_SECRET": "s3cret"}
     ex = Exporter([f"webhook=http://127.0.0.1:{srv.server_address[1]}/hook"], env=env)
     ex.emit("incident", pid=7, verdict="breach_confirmed")
     ex.close()
@@ -148,7 +148,7 @@ def test_syslog_over_udp_and_unix(tmp_path):
     for sock in (rx, ux):
         msg = sock.recv(65535).decode()
         assert msg.startswith("<130>1 ")  # local0 (16*8) + critical (2)
-        assert " cassandra " in msg and json.loads(msg.split(" - ", 1)[1])["pid"] == 3
+        assert " stasis " in msg and json.loads(msg.split(" - ", 1)[1])["pid"] == 3
     ex.close()
 
 
@@ -159,9 +159,9 @@ def test_metrics_endpoint_and_health(tmp_path):
     ex.emit("incident", pid=1)
     ex.emit("incident", pid=2)
     ex.emit("false_alarm", pid=3)
-    ex.metrics.gauges["cassandra_agents_guarded"] = 4
+    ex.metrics.gauges["stasis_agents_guarded"] = 4
     text = urllib.request.urlopen(f"http://{host}:{port}/metrics").read().decode()
-    assert 'cassandra_events_total{event="incident"} 2' in text and "cassandra_agents_guarded 4" in text
+    assert 'stasis_events_total{event="incident"} 2' in text and "stasis_agents_guarded 4" in text
     assert urllib.request.urlopen(f"http://{host}:{port}/healthz").status == 200
     state["ok"] = False
     with pytest.raises(urllib.error.HTTPError) as err:

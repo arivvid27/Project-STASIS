@@ -1,4 +1,4 @@
-"""Read a Tetragon ``TracingPolicy`` and compile it into hooks for the CASSANDRA policy engine.
+"""Read a Tetragon ``TracingPolicy`` and compile it into hooks for the Stasis policy engine.
 
 Tetragon users describe what the kernel should watch and enforce in ``TracingPolicy`` YAML: functions
 to hook (``kprobes``, ``lsmhooks``), which arguments to read, selectors that decide whether a call
@@ -84,10 +84,24 @@ CAPS = {
     )
 }
 _NS_INDEX = {"uts": 0, "ipc": 1, "mnt": 2, "pid": 3, "pidforchildren": 3, "net": 4, "cgroup": 5, "user": 6}
-_UNSUPPORTED_SELECTOR_FIELDS = {
-    "matchNamespaceChanges": "matchNamespaceChanges",
-    "matchCapabilityChanges": "matchCapabilityChanges",
-    "matchReturnActions": "matchReturnActions",
+# Every field the compiler reads or deliberately ignores. Anything else is refused: a filter that is
+# dropped makes a narrow Sigkill rule match every call.
+_SPEC_FIELDS = {"kprobes", "lsmhooks", "lists", "options", "enforcers", "loader", "hostNetwork"}
+_KPROBE_FIELDS = {"call", "syscall", "return", "args", "returnArg", "selectors", "message", "tags"}
+_LSM_FIELDS = {"hook", "args", "selectors", "message", "tags"}
+_LIST_FIELDS = {"name", "values", "type", "pattern"}
+_ARG_FIELDS = {"index", "type", "label", "returnCopy", "sizeFromArgIndex", "sizeArgIndex", "maxData", "size"}
+_SELECTOR_FIELDS = {"matchPIDs", "matchNamespaces", "matchCapabilities", "matchBinaries", "matchArgs",
+                    "matchReturnArgs", "matchActions"}
+_FILTER_FIELDS = {
+    "matchPIDs": {"operator", "values", "followForks", "isNamespacePID"},
+    "matchNamespaces": {"namespace", "operator", "values"},
+    "matchCapabilities": {"type", "operator", "values", "isNamespaceCapability"},
+    "matchBinaries": {"operator", "values", "followChildren"},
+    "matchArgs": {"index", "operator", "values"},
+    "matchReturnArgs": {"index", "operator", "values"},
+    "matchActions": {"action", "argSig", "argError", "argUrl", "argFqdn", "rateLimit", "kernelStackTrace",
+                     "userStackTrace", "imaHash"},
 }
 _USERSPACE_ACTIONS = {"geturl", "dnslookup"}
 _NOOP_ACTIONS = {"followfd", "unfollowfd", "copyfd"}  # the kernel resolves any fd to its path, no table to maintain
@@ -128,7 +142,7 @@ class CompiledPolicy:
 
     @property
     def flagged(self) -> bool:
-        return self.annotations.get("cassandra.io/flag", "").lower() == "true" or any(h.enforces for h in self.hooks)
+        return self.annotations.get("stasis.fragmos.dev/flag", "").lower() == "true" or any(h.enforces for h in self.hooks)
 
 
 @dataclass
@@ -198,6 +212,15 @@ def _list(spec: dict, key: str, where: str) -> list:
     return value
 
 
+def _known(value, allowed: set[str], where: str) -> None:
+    """Refuse a mapping with a field that would otherwise be silently dropped."""
+    if not isinstance(value, dict):
+        raise _fail(where, "must be a mapping")
+    for key, item in value.items():
+        if key not in allowed and item not in (None, False, "", [], {}):
+            raise _fail(where, f"{key} is not supported")
+
+
 def _string_bytes(value, where: str) -> bytes:
     raw = str(value).encode()
     if not raw:
@@ -221,6 +244,8 @@ def _parse_args(spec: dict, where: str, returns: bool) -> tuple[list[_Arg], _Arg
     args: list[_Arg] = []
     for i, a in enumerate(_list(spec, "args", where)):
         here = f"{where}.args[{i}]"
+        if isinstance(a, dict):
+            _known(a, _ARG_FIELDS, here)
         if not isinstance(a, dict) or "index" not in a:
             raise _fail(here, "each argument needs an index")
         index = _int(a["index"], here + ".index")
@@ -257,6 +282,8 @@ def _parse_args(spec: dict, where: str, returns: bool) -> tuple[list[_Arg], _Arg
         here = f"{where}.returnArg"
         if not returns:
             r = None  # Tetragon only reads returnArg on a return probe; it has no effect here either
+    if isinstance(spec.get("returnArg"), dict):
+        _known(spec["returnArg"], _ARG_FIELDS, f"{where}.returnArg")
     if spec.get("returnArg") is not None and r is not None:
         tname = str(r.get("type", "")).lower() if isinstance(r, dict) else ""
         if tname not in _TYPES or tname in ("sock", "sockaddr", "linux_binprm", "char_buf"):
@@ -314,9 +341,10 @@ def _build_match(m: dict, slot: int, arg: _Arg, where: str) -> list[w.Match]:
 
 def _compile_selector(sel: dict, args: list[_Arg], ret_slot: int | None, ret: _Arg | None, ctx: Context, where: str,
                       policy: CompiledPolicy, may_override: bool) -> list[tuple[w.Selector, list[UserAction]]]:
-    for key, label in _UNSUPPORTED_SELECTOR_FIELDS.items():
-        if sel.get(key):
-            raise _fail(where, f"{label} is not supported")
+    _known(sel, _SELECTOR_FIELDS, where)
+    for key, allowed in _FILTER_FIELDS.items():
+        for i, entry in enumerate(_list(sel, key, where)):
+            _known(entry, allowed, f"{where}.{key}[{i}]")
     s = w.Selector()
     pids = _list(sel, "matchPIDs", where)
     if len(pids) > 1:
@@ -550,19 +578,24 @@ def compile_policy(doc: dict, ctx: Context, source: str = "") -> CompiledPolicy:
                             namespaced=kind == "TracingPolicyNamespaced")
     for selector_key in ("podSelector", "containerSelector"):
         if spec.get(selector_key):
-            raise TracingPolicyError(f"spec.{selector_key} is not supported: CASSANDRA has no Kubernetes identity. "
+            raise TracingPolicyError(f"spec.{selector_key} is not supported: Stasis has no Kubernetes identity. "
                                      "Scope the policy with matchPIDs, matchNamespaces or matchBinaries instead")
     for key in ("options", "enforcers", "loader", "hostNetwork"):
         if spec.get(key):
             policy.warnings.append(f"spec.{key} is accepted and ignored")
-    lists = {str(item.get("name")): item for item in _list(spec, "lists", "spec")}
     for key in ("tracepoints", "uprobes"):
         if spec.get(key):
             raise TracingPolicyError(f"spec.{key} are not supported yet; kprobes and lsmhooks are")
+    _known(spec, _SPEC_FIELDS, "spec")
+    for i, item in enumerate(_list(spec, "lists", "spec")):
+        _known(item, _LIST_FIELDS, f"spec.lists[{i}]")
+    lists = {str(item.get("name")): item for item in _list(spec, "lists", "spec")}
     for i, kp in enumerate(_list(spec, "kprobes", "spec")):
+        _known(kp, _KPROBE_FIELDS, f"spec.kprobes[{i}]")
         for expanded, func in _expand_calls(kp, lists, f"spec.kprobes[{i}]"):
             policy.hooks.append(_compile_hook(expanded, "kprobe", func, policy, ctx, f"spec.kprobes[{i}]({func})"))
     for i, lh in enumerate(_list(spec, "lsmhooks", "spec")):
+        _known(lh, _LSM_FIELDS, f"spec.lsmhooks[{i}]")
         hook = str(lh.get("hook", "")).strip()
         if not hook:
             raise TracingPolicyError(f"spec.lsmhooks[{i}]: hook is required")

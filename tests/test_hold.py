@@ -187,7 +187,7 @@ def test_a_crashing_scorer_never_opens_the_gate(tmp_path):
 
 
 def test_children_inherit_the_hold(tmp_path):
-    # the shell is refused, so a grandchild can only be reached through something allowed: python -> python
+    # only the shell is refused: the grandchild's attempt shows that python -> python -> sh still passes the filter
     code = (
         "import subprocess,sys,json;"
         "r=subprocess.run([sys.executable,'-c','import subprocess;"
@@ -199,14 +199,14 @@ def test_children_inherit_the_hold(tmp_path):
         agent = hold.launch([sys.executable, "-c", code, str(result)])
     except hold.HoldError as exc:
         pytest.skip(str(exc))
-    agent.supervise(lambda ev, line: (False, 1.0))
+    agent.supervise(lambda ev, line: (not str(ev.get("file", "")).endswith("/sh"), 1.0), timeout_s=5)
     try:
         agent.go()
         deadline = time.time() + 20
         while agent.poll() is None and time.time() < deadline:
             time.sleep(0.02)
         rc, out, err = json.loads(result.read_text())
-        assert rc == 0 and ("PermissionError" in err or "Operation not permitted" in err or out != "0")
+        assert rc != 0 and "PermissionError" in err
     finally:
         agent.stop()
 

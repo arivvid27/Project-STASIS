@@ -14,10 +14,10 @@
  *    One noisy agent therefore cannot starve the ring buffer for the others, and cannot use the limiter
  *    to hide an action that matters. The bucket is approximate (no locking across CPUs).
  */
-#ifndef CASSANDRA_LOSS_H
-#define CASSANDRA_LOSS_H
+#ifndef STASIS_LOSS_H
+#define STASIS_LOSS_H
 
-struct cass_bucket {
+struct stasis_bucket {
 	u64 last_ns;
 	u64 tokens;
 };
@@ -26,22 +26,22 @@ struct {
 	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, 4096);
 	__type(key, u32);
-	__type(value, struct cass_loss);
+	__type(value, struct stasis_loss);
 } agent_loss SEC(".maps");
 
 struct {
 	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, 4096);
 	__type(key, u32);
-	__type(value, struct cass_bucket);
+	__type(value, struct stasis_bucket);
 } agent_rate SEC(".maps");
 
 /* Charge one lost event to `root`. ringfull: the buffer was full; otherwise the agent hit its rate. */
 static __always_inline void loss_note(u32 root, int ringfull)
 {
-	struct cass_loss *l = bpf_map_lookup_elem(&agent_loss, &root);
+	struct stasis_loss *l = bpf_map_lookup_elem(&agent_loss, &root);
 	if (!l) {
-		struct cass_loss zero = {};
+		struct stasis_loss zero = {};
 		bpf_map_update_elem(&agent_loss, &root, &zero, BPF_NOEXIST);
 		l = bpf_map_lookup_elem(&agent_loss, &root);
 		if (!l)
@@ -57,9 +57,9 @@ static __always_inline void loss_note(u32 root, int ringfull)
 static __always_inline int bucket_take(u32 key, u64 rate)
 {
 	u64 now = bpf_ktime_get_ns();
-	struct cass_bucket *b = bpf_map_lookup_elem(&agent_rate, &key);
+	struct stasis_bucket *b = bpf_map_lookup_elem(&agent_rate, &key);
 	if (!b) {
-		struct cass_bucket nb = { .last_ns = now, .tokens = rate - 1 };
+		struct stasis_bucket nb = { .last_ns = now, .tokens = rate - 1 };
 		bpf_map_update_elem(&agent_rate, &key, &nb, BPF_ANY);
 		return 1;
 	}

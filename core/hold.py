@@ -1,10 +1,10 @@
 """Mid-syscall pausing: hold a risky syscall inside the kernel while System 1 scores it.
 
 The eBPF tracepoints see a syscall as it starts, but a signal sent afterwards (SIGSTOP) is
-asynchronous, so a fast ``curl`` or ``rm -rf`` can finish before it lands. Here CASSANDRA starts
+asynchronous, so a fast ``curl`` or ``rm -rf`` can finish before it lands. Here Stasis starts
 the agent itself under a seccomp filter whose verdict for a few syscalls (``execve``/``execveat``,
 ``connect`` and, optionally, ``open*``) is "ask the supervisor" (SECCOMP_RET_USER_NOTIF). The kernel
-parks the calling thread until CASSANDRA answers, so nothing happens before the decision.
+parks the calling thread until Stasis answers, so nothing happens before the decision.
 
 For each parked call the supervisor reads its arguments from the agent's memory, ignores the
 ordinary ones at once (a read of a library, a connect to localhost), and for the risky ones
@@ -51,7 +51,7 @@ from telemetry.ebpf import (
     render,
 )
 
-log = logging.getLogger("cassandra")
+log = logging.getLogger("stasis")
 
 SECCOMP_SET_MODE_FILTER = 1
 SECCOMP_FILTER_FLAG_NEW_LISTENER = 1 << 3
@@ -313,9 +313,9 @@ class HoldSupervisor:
         self.arch = _arch()
         self._stop = threading.Event()
         self._first_exec = True
-        self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="cassandra-hold")
-        self._scorer_pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="cassandra-hold-score")
-        self._thread = threading.Thread(target=self._serve, name="cassandra-hold", daemon=True)
+        self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="stasis-hold")
+        self._scorer_pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="stasis-hold-score")
+        self._thread = threading.Thread(target=self._serve, name="stasis-hold", daemon=True)
         self.counts = {"held": 0, "allowed": 0, "denied": 0, "timed_out": 0, "passed": 0}
 
     def start(self) -> None:
@@ -535,7 +535,7 @@ def launch(argv: list[str], env: dict[str, str] | None = None, cwd: str | None =
             os.close(go_read)
             os.execve(program, argv, run_env)
         except BaseException as exc:  # noqa: BLE001
-            os.write(2, f"cassandra: cannot start the held agent: {exc}\n".encode())
+            os.write(2, f"stasis: cannot start the held agent: {exc}\n".encode())
         finally:
             os._exit(127)
     child_sock.close()

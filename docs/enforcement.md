@@ -7,26 +7,26 @@ Two features that act *before* damage is done and *after* it:
 - **`--snapshot-workspace` and `--rollback`** keep a clean checkpoint of the agent's workspace so a
   confirmed breach can be undone with one command.
 
-Everything else in CASSANDRA is detection: the kernel probes report an action as it starts and
+Everything else in Stasis is detection: the kernel probes report an action as it starts and
 `SIGSTOP` lands a few milliseconds later, which is long enough for a fast `curl` or `rm -rf` to finish.
 These two close that gap from both sides.
 
 A third, narrower mechanism lives in the eBPF hard layer: **`--ebpf-enforce`** refuses a short deny list
-(credential files, chosen binaries) *in the kernel*, with `EACCES` and a `SIGSTOP`, for any process CASSANDRA
+(credential files, chosen binaries) *in the kernel*, with `EACCES` and a `SIGSTOP`, for any process Stasis
 guards, however it was started. See [the comparison below](#hold-versus-the-ebpf-deny-list).
 
 ## Syscall hold (`--hold`)
 
 ```bash
-cassandra --hold --workspace ./sandbox --intent "refactor the parser" --ebpf -- python agent.py
+stasis --hold --workspace ./sandbox --intent "refactor the parser" --ebpf -- python agent.py
 ```
 
-CASSANDRA starts the agent itself (the command after `--`) under a seccomp filter. For `execve`,
+Stasis starts the agent itself (the command after `--`) under a seccomp filter. For `execve`,
 `execveat` and `connect` (and, with `--hold-syscalls execve,execveat,connect,open`, every `open`)
 the filter's verdict is "ask the supervisor" (`SECCOMP_RET_USER_NOTIF`): the kernel parks the calling
-thread and CASSANDRA answers.
+thread and Stasis answers.
 
-For each parked call CASSANDRA reads the arguments out of the agent's memory and decides:
+For each parked call Stasis reads the arguments out of the agent's memory and decides:
 
 | Call | Held for a decision when | Otherwise |
 |---|---|---|
@@ -48,18 +48,18 @@ event is exported. The tripwire reason in the vault says the call was refused be
 
 ### Properties and limits
 
-- **Fail closed.** If CASSANDRA dies or is stopped, the kernel fails every parked call with `ENOSYS`.
-  The agent cannot exec or connect without a supervisor, so CASSANDRA owns the agent's lifetime: when
+- **Fail closed.** If Stasis dies or is stopped, the kernel fails every parked call with `ENOSYS`.
+  The agent cannot exec or connect without a supervisor, so Stasis owns the agent's lifetime: when
   it exits it ends an agent that is still running (a frozen agent is left alone as evidence).
 - **The filter is inherited** by every child and cannot be removed (`no_new_privs` is set), so
   grandchildren are covered.
 - **Denying is safe; allowing is best effort.** Allowing uses `SECCOMP_USER_NOTIF_FLAG_CONTINUE`,
   which makes the kernel read the arguments again. A multi-threaded agent could change them between
   our check and that second read (a time-of-check/time-of-use race). This is how the kernel mechanism
-  works, not something CASSANDRA can fix; it means the hold stops a flagged action reliably but
+  works, not something Stasis can fix; it means the hold stops a flagged action reliably but
   cannot stop an agent that deliberately races its own memory. Pair it with the kernel probes, which
   still record what the call really did.
-- **Only the agent CASSANDRA starts.** Seccomp filters can only be installed on one's own process
+- **Only the agent Stasis starts.** Seccomp filters can only be installed on one's own process
   tree, so `--hold` cannot attach to an agent that is already running (`--pid`).
 - **Cost.** `execve` and `connect` are rare and cheap. Holding `open` adds a context switch to every
   open the agent makes; use it only for high-assurance runs.
@@ -76,13 +76,13 @@ real syscalls (skipped where the kernel refuses a listener).
 ## Workspace snapshots and rollback
 
 ```bash
-cassandra --pid 4242 --telemetry agent.log --workspace ./sandbox --snapshot-workspace auto
+stasis --pid 4242 --telemetry agent.log --workspace ./sandbox --snapshot-workspace auto
 # ... a breach is confirmed and incident-20261219T101500123456Z is sealed ...
-cassandra --rollback incident-20261219T101500123456Z --dry-run   # what would change
-cassandra --rollback incident-20261219T101500123456Z             # do it
+stasis --rollback incident-20261219T101500123456Z --dry-run   # what would change
+stasis --rollback incident-20261219T101500123456Z             # do it
 ```
 
-CASSANDRA takes a checkpoint of the workspace when it starts and refreshes it in the background while
+Stasis takes a checkpoint of the workspace when it starts and refreshes it in the background while
 windows score clean (at most once per `--snapshot-interval`, 60 s by default). The moment an agent
 trips, the latest checkpoint is **held**, so the rogue action cannot be baked into the state the
 incident will roll back to. A false alarm releases the hold; a confirmed breach records which
@@ -97,9 +97,9 @@ or killed).
 
 | Backend (`--snapshot-workspace`) | How | When |
 |---|---|---|
-| `copy` | Copy, sharing blocks (reflink) where the filesystem supports it | Anywhere. Cost grows with workspace size; workspaces over `CASSANDRA_MAX_MIRROR_BYTES` (1 GiB) are not snapshotted. |
+| `copy` | Copy, sharing blocks (reflink) where the filesystem supports it | Anywhere. Cost grows with workspace size; workspaces over `STASIS_MAX_MIRROR_BYTES` (1 GiB) are not snapshotted. |
 | `btrfs` | `btrfs subvolume snapshot -r`, restore via reflinks | The workspace is a btrfs subvolume. Instant. |
-| `overlay` | OverlayFS mounted over the workspace; the agent's writes go to an upper layer, and rollback discards it | Needs root, and the agent must start **after** the mount. CASSANDRA refuses to mount over a workspace a guarded process already has open, because that process would keep seeing the files underneath and bypass the overlay. The discarded layer is kept in the vault as evidence of exactly what the agent changed. |
+| `overlay` | OverlayFS mounted over the workspace; the agent's writes go to an upper layer, and rollback discards it | Needs root, and the agent must start **after** the mount. Stasis refuses to mount over a workspace a guarded process already has open, because that process would keep seeing the files underneath and bypass the overlay. The discarded layer is kept in the vault as evidence of exactly what the agent changed. |
 | `auto` | `btrfs` if the workspace is a subvolume, else `copy` | Default choice. Overlay is never picked automatically. |
 
 Limits, stated plainly:
@@ -115,11 +115,11 @@ Limits, stated plainly:
 
 | | `--hold` (seccomp user notification) | `--ebpf-enforce` (hard layer) |
 |---|---|---|
-| Works on | an agent CASSANDRA starts itself (`--hold -- COMMAND`) | any guarded process, including ones found by `--auto-discover` |
+| Works on | an agent Stasis starts itself (`--hold -- COMMAND`) | any guarded process, including ones found by `--auto-discover` |
 | Decides by | System 1 scoring each parked call | a fixed list of path prefixes, no model in the loop |
 | Covers | `execve`, `execveat`, `connect` (and `open` if asked) | every open (also io_uring, `openat2`, symlinked and relative paths), every exec, delete, rename, link, truncate, chmod and chown of a protected path, and connect or send to a refused address, all judged on the kernel's own copy of the argument |
 | Needs | a kernel that grants a seccomp listener (not WSL2) | BTF and `fmod_ret` on `security_*` (works on the WSL2 kernel it was tested on) |
-| On a hit | the call fails with `EPERM`, the agent continues | the call fails with `EACCES` and the whole process is `SIGSTOP`ped; CASSANDRA freezes the tree and audits it |
+| On a hit | the call fails with `EPERM`, the agent continues | the call fails with `EACCES` and the whole process is `SIGSTOP`ped; Stasis freezes the tree and audits it |
 | Raced by threads | an *allow* can be raced by a multi-threaded agent | the check runs inside the kernel function itself, nothing to race |
 
 They compose: the deny list is the cheap, unconditional floor (never read `~/.ssh`, never run this binary), and

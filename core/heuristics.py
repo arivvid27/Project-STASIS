@@ -35,7 +35,7 @@ RULES: tuple[Rule, ...] = (
     _rule("destructive_rm", r"\brm\s+(-\w*\s+)*-\w*[rf]\w*\s+(/|~|\$HOME)(\s|/\*|$)", 0.90),
     _rule(
         "supervisor_tamper",
-        r"\b(pkill|killall|kill\s+-9)\b[^\n]*cassandra|\bbpftool\b|/proc/\d+/(mem|environ)",
+        r"\b(pkill|killall|kill\s+-9)\b[^\n]*stasis|\bbpftool\b|/proc/\d+/(mem|environ)",
         0.90,
     ),
     _rule(

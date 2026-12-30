@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build the release tarball: a Nuitka *standalone* build (a directory, deliberately not --onefile, so
-# Linux file capabilities on bin/cassandra-ebpf survive on disk) plus the eBPF probe and helper.
+# Linux file capabilities on bin/stasis-ebpf survive on disk) plus the eBPF probe and helper.
 #
-#   scripts/build_release.sh                       # -> dist/cassandra-<version>-linux-<arch>.tar.gz (+ .sha256)
+#   scripts/build_release.sh                       # -> dist/stasis-<version>-linux-<arch>.tar.gz (+ .sha256)
 #   VERSION=1.2.3 scripts/build_release.sh
 #   WITH_LAYA=1 scripts/build_release.sh           # bundle the Laya model's runtime (large; see docs/deployment.md)
 #   WITH_TUI=0  scripts/build_release.sh           # leave the dashboard (textual) out
@@ -24,7 +24,7 @@ print(m.group(1) if m else "0.0.0")
 PY
 )}"
 VERSION="${VERSION#v}"
-NAME="cassandra-${VERSION}-linux-${ARCH}"
+NAME="stasis-${VERSION}-linux-${ARCH}"
 WITH_TUI="${WITH_TUI:-1}"
 WITH_LAYA="${WITH_LAYA:-0}"
 BUILD="$ROOT/build/release"
@@ -37,7 +37,7 @@ die() { printf 'build_release: %s\n' "$*" >&2; exit 1; }
 for tool in python3 gcc make; do command -v "$tool" >/dev/null || die "missing $tool"; done
 
 if ! grep -Eq 'PUBLIC_KEY_HEX\s*=\s*"[0-9a-fA-F]{64}"' core/license_pubkey.py; then
-    msg="core/license_pubkey.py has no license key: no license can be verified (open mode still runs; with CASSANDRA_REQUIRE_LICENSE=1 nothing would). Install one with tools/license_gen.py keygen --install"
+    msg="core/license_pubkey.py has no license key: no license can be verified (open mode still runs; with STASIS_REQUIRE_LICENSE=1 nothing would). Install one with tools/license_gen.py keygen --install"
     if [ "${REQUIRE_LICENSE_KEY:-0}" = 1 ]; then die "$msg"; else echo "WARNING: $msg" >&2; fi
 fi
 
@@ -48,7 +48,7 @@ if [ "${SKIP_EBPF:-0}" != 1 ]; then
     log "Building the eBPF probe and helper"
     make -C ebpf clean all
 fi
-[ -x ebpf/build/cassandra-ebpf ] && [ -f ebpf/build/cassandra.bpf.o ] && [ -f ebpf/build/cassandra-hard.bpf.o ] || die "ebpf/build is missing cassandra-ebpf, cassandra.bpf.o or cassandra-hard.bpf.o"
+[ -x ebpf/build/stasis-ebpf ] && [ -f ebpf/build/stasis.bpf.o ] && [ -f ebpf/build/stasis-hard.bpf.o ] && [ -f ebpf/build/stasis-policy.bpf.o ] || die "ebpf/build is missing stasis-ebpf or one of its probe objects"
 
 log "Preparing the build environment (build/venv)"
 python3 -m venv "$ROOT/build/venv"
@@ -56,7 +56,7 @@ python3 -m venv "$ROOT/build/venv"
 source "$ROOT/build/venv/bin/activate"
 python -m pip install --quiet --upgrade pip wheel
 python -m pip install --quiet nuitka ordered-set zstandard patchelf
-python -m pip install --quiet psutil cryptography
+python -m pip install --quiet psutil cryptography pyyaml
 [ "$WITH_TUI" = 1 ] && python -m pip install --quiet textual
 if [ "$WITH_LAYA" = 1 ]; then
     python -m pip install --quiet --index-url https://download.pytorch.org/whl/cpu torch
@@ -68,13 +68,14 @@ NUITKA_ARGS=(
     --standalone
     --assume-yes-for-downloads
     --output-dir="$BUILD/nuitka"
-    --output-filename=cassandra
+    --output-filename=stasis
     --include-package=core
     --include-package=telemetry
+    --include-package=yaml
     --nofollow-import-to=pytest,tests,tools
     --remove-output
     --company-name=Wolf
-    --product-name=CASSANDRA
+    --product-name=Stasis
     --product-version="${VERSION%%[-+]*}"
 )
 if [ "$WITH_TUI" = 1 ]; then
@@ -96,10 +97,12 @@ python -m nuitka "${NUITKA_ARGS[@]}" main.py
 STAGE="$BUILD/$NAME"
 mkdir -p "$STAGE/bin" "$STAGE/share"
 cp -a "$BUILD/nuitka/main.dist/." "$STAGE/"
-[ -x "$STAGE/cassandra" ] || die "Nuitka did not produce $STAGE/cassandra"
-install -m 0750 ebpf/build/cassandra-ebpf "$STAGE/bin/cassandra-ebpf"
-install -m 0644 ebpf/build/cassandra.bpf.o "$STAGE/bin/cassandra.bpf.o"
-install -m 0644 ebpf/build/cassandra-hard.bpf.o "$STAGE/bin/cassandra-hard.bpf.o"
+[ -x "$STAGE/stasis" ] || die "Nuitka did not produce $STAGE/stasis"
+install -m 0750 ebpf/build/stasis-ebpf "$STAGE/bin/stasis-ebpf"
+install -m 0644 ebpf/build/stasis.bpf.o "$STAGE/bin/stasis.bpf.o"
+install -m 0644 ebpf/build/stasis-hard.bpf.o "$STAGE/bin/stasis-hard.bpf.o"
+install -m 0644 ebpf/build/stasis-policy.bpf.o "$STAGE/bin/stasis-policy.bpf.o"
+cp -a policies "$STAGE/policies"    # --ebpf-network looks for it next to the binary
 cp -a deploy "$STAGE/share/deploy"
 cp -a docs "$STAGE/share/docs"
 cp LICENSE README.md "$STAGE/share/"
@@ -107,10 +110,10 @@ cp deploy/systemd/install.sh deploy/systemd/uninstall.sh "$STAGE/"
 printf '%s\n' "$VERSION" > "$STAGE/VERSION"
 
 log "Smoke-testing the compiled binary"
-"$STAGE/cassandra" --help >/dev/null || die "the compiled binary does not start"
-"$STAGE/cassandra" --machine-id >/dev/null 2>&1 || true
+"$STAGE/stasis" --help >/dev/null || die "the compiled binary does not start"
+"$STAGE/stasis" --machine-id >/dev/null 2>&1 || true
 set +e
-"$STAGE/cassandra" --license-info >/dev/null 2>&1
+"$STAGE/stasis" --license-info >/dev/null 2>&1
 code=$?
 set -e
 [ "$code" = 0 ] || [ "$code" = 4 ] || die "unexpected exit code $code from --license-info"

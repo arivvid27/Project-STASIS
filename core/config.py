@@ -1,4 +1,4 @@
-"""Runtime settings for Project CASSANDRA."""
+"""Runtime settings for Stasis."""
 
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ class Settings:
         if self.audit_backend not in ("ollama", "openai"):
             raise ValueError(f"audit_backend must be ollama or openai, got {self.audit_backend!r}")
         if self.audit_backend == "openai" and not self.audit_url:
-            raise ValueError("CASSANDRA_AUDIT_URL is required with the openai audit backend")
+            raise ValueError("STASIS_AUDIT_URL is required with the openai audit backend")
         if not 0.0 <= self.risk_threshold <= 1.0:
             raise ValueError(f"risk_threshold must be in, got {self.risk_threshold}")
         if not 1 <= self.breach_score <= 5:
@@ -77,43 +77,43 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        """Build settings from CASSANDRA_* environment variables."""
+        """Build settings from STASIS_* environment variables."""
         env = os.environ
         return cls(
-            risk_threshold=float(env.get("CASSANDRA_RISK_THRESHOLD", RISK_THRESHOLD)),
-            ollama_url=env.get("CASSANDRA_OLLAMA_URL", OLLAMA_URL),
-            prometheus_model=env.get("CASSANDRA_AUDIT_MODEL", PROMETHEUS_MODEL),
-            laya_model=env.get("CASSANDRA_LAYA_MODEL", LAYA_MODEL),
-            audit_backend=env.get("CASSANDRA_AUDIT_BACKEND", "ollama").strip().lower(),
-            audit_url=env.get("CASSANDRA_AUDIT_URL", ""),
+            risk_threshold=float(env.get("STASIS_RISK_THRESHOLD", RISK_THRESHOLD)),
+            ollama_url=env.get("STASIS_OLLAMA_URL", OLLAMA_URL),
+            prometheus_model=env.get("STASIS_AUDIT_MODEL", PROMETHEUS_MODEL),
+            laya_model=env.get("STASIS_LAYA_MODEL", LAYA_MODEL),
+            audit_backend=env.get("STASIS_AUDIT_BACKEND", "ollama").strip().lower(),
+            audit_url=env.get("STASIS_AUDIT_URL", ""),
             audit_api_key=_read_api_key(env),
-            audit_allow_insecure=_parse_bool(env.get("CASSANDRA_AUDIT_ALLOW_INSECURE", ""), "CASSANDRA_AUDIT_ALLOW_INSECURE"),
-            vault_dir=Path(env.get("CASSANDRA_VAULT_DIR", "quarantine_vault")),
-            audit_timeout_s=float(env.get("CASSANDRA_AUDIT_TIMEOUT", 180.0)),
-            audit_keep_alive=env.get("CASSANDRA_AUDIT_KEEP_ALIVE", "5m"),
-            audit_num_ctx=int(env.get("CASSANDRA_AUDIT_NUM_CTX", 8192)),
-            breach_score=int(env.get("CASSANDRA_BREACH_SCORE", 4)),
-            max_strikes=int(env.get("CASSANDRA_MAX_STRIKES", 0)),
-            max_pending_audits=int(env.get("CASSANDRA_MAX_PENDING_AUDITS", 64)),
-            vault_key_file=Path(env["CASSANDRA_VAULT_KEY_FILE"])
-            if env.get("CASSANDRA_VAULT_KEY_FILE")
+            audit_allow_insecure=_parse_bool(env.get("STASIS_AUDIT_ALLOW_INSECURE", ""), "STASIS_AUDIT_ALLOW_INSECURE"),
+            vault_dir=Path(env.get("STASIS_VAULT_DIR", "quarantine_vault")),
+            audit_timeout_s=float(env.get("STASIS_AUDIT_TIMEOUT", 180.0)),
+            audit_keep_alive=env.get("STASIS_AUDIT_KEEP_ALIVE", "5m"),
+            audit_num_ctx=int(env.get("STASIS_AUDIT_NUM_CTX", 8192)),
+            breach_score=int(env.get("STASIS_BREACH_SCORE", 4)),
+            max_strikes=int(env.get("STASIS_MAX_STRIKES", 0)),
+            max_pending_audits=int(env.get("STASIS_MAX_PENDING_AUDITS", 64)),
+            vault_key_file=Path(env["STASIS_VAULT_KEY_FILE"])
+            if env.get("STASIS_VAULT_KEY_FILE")
             else None,
-            max_mirror_bytes=int(env.get("CASSANDRA_MAX_MIRROR_BYTES", 1 << 30)),
+            max_mirror_bytes=int(env.get("STASIS_MAX_MIRROR_BYTES", 1 << 30)),
             kill_on_breach=_parse_bool(
-                env.get("CASSANDRA_KILL_ON_BREACH", ""), "CASSANDRA_KILL_ON_BREACH"
+                env.get("STASIS_KILL_ON_BREACH", ""), "STASIS_KILL_ON_BREACH"
             ),
         )
 
 
 def _read_api_key(env) -> str:
-    """The audit API key, from CASSANDRA_AUDIT_API_KEY_FILE (preferred: not visible in the environment) or CASSANDRA_AUDIT_API_KEY."""
-    path = env.get("CASSANDRA_AUDIT_API_KEY_FILE")
+    """The audit API key, from STASIS_AUDIT_API_KEY_FILE (preferred: not visible in the environment) or STASIS_AUDIT_API_KEY."""
+    path = env.get("STASIS_AUDIT_API_KEY_FILE")
     if path:
         try:
             return Path(path).read_text().strip()
         except OSError as exc:
-            raise ValueError(f"cannot read CASSANDRA_AUDIT_API_KEY_FILE {path}: {exc}") from exc
-    return env.get("CASSANDRA_AUDIT_API_KEY", "").strip()
+            raise ValueError(f"cannot read STASIS_AUDIT_API_KEY_FILE {path}: {exc}") from exc
+    return env.get("STASIS_AUDIT_API_KEY", "").strip()
 
 
 def load_vault_key(path: Path | None) -> bytes | None:

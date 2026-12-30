@@ -1,1 +1,1 @@
-"""Terminal dashboard for CASSANDRA (requires the optional ``textual`` dependency)."""
+"""Terminal dashboard for Stasis (requires the optional ``textual`` dependency)."""

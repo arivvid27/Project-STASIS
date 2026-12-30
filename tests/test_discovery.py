@@ -14,7 +14,7 @@ class World:
 
     def __init__(self):
         me = os.getpid()
-        self.rows = [proc(1, 0, "/sbin/init"), proc(me, 1, "cassandra --auto-discover"), proc(me + 100000, me, "cassandra-ebpf")]
+        self.rows = [proc(1, 0, "/sbin/init"), proc(me, 1, "stasis --auto-discover"), proc(me + 100000, me, "stasis-ebpf")]
         self.cg = {}
 
     def add(self, pid, ppid, cmd, cg=None, ct=200.0):
@@ -76,10 +76,10 @@ def test_children_of_a_guarded_process_are_not_guarded_separately():
 
 def test_exclude_wins_and_self_family_is_never_guarded():
     w = World()
-    d = w.discovery(cmd_patterns=["cassandra", "agent"], exclude_patterns=["--dry-run"])
+    d = w.discovery(cmd_patterns=["stasis", "agent"], exclude_patterns=["--dry-run"])
     w.add(800, 1, "agent --dry-run")
     w.add(801, 1, "agent real")
-    assert [t.pid for t in d.scan()[0]] == [801]  # not ourselves (matches "cassandra"), not our helper, not the excluded one
+    assert [t.pid for t in d.scan()[0]] == [801]  # not ourselves (matches "stasis"), not our helper, not the excluded one
 
 
 def test_pid_one_and_kernel_threads_are_skipped():
@@ -119,7 +119,7 @@ def test_cgroup_paths_are_normalised_and_outside_namespace_paths_have_no_directo
 def test_scan_against_the_real_process_table():
     import subprocess, sys, time
 
-    marker = "cassandra-discovery-test-marker"
+    marker = "stasis-discovery-test-marker"
     # started detached (reparented to init), the way a real agent is: our own children are never guarded
     subprocess.run(["sh", "-c", f"{sys.executable} -c 'import time; time.sleep(30)' {marker} >/dev/null 2>&1 &"], check=True)
     d = Discovery(cmd_patterns=[marker])

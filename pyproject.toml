@@ -1,7 +1,7 @@
 [project]
-name = "project-cassandra"
-version = "0.2.0"
-description = "Embedded threat-hunting and forensic containment agent for rogue AI workflows"
+name = "stasis"
+version = "0.3.0"
+description = "Kernel-level stasis for rogue AI agents."
 readme = "README.md"
 authors = [{ name = "Wolf", email = "arivvid27@gmail.com" }]
 requires-python = ">=3.12"
@@ -12,7 +12,7 @@ tui = ["textual"]
 laya = ["laya"]  # System 1 only; install CPU torch first (see README)
 
 [project.scripts]
-cassandra = "main:main"
+stasis = "main:main"
 
 [dependency-groups]
 dev = ["pytest", "textual"]

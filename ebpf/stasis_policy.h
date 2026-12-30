@@ -1,10 +1,10 @@
-/* Wire format of the policy engine (cassandra-policy.bpf.c): the per-hook configuration the supervisor
+/* Wire format of the policy engine (stasis-policy.bpf.c): the per-hook configuration the supervisor
  * compiles from a Tetragon TracingPolicy, and the event the engine emits. Shared by the BPF object, the
  * loader and (as a documented layout, checked by the `layout` command) the Python compiler. */
-#ifndef CASSANDRA_POLICY_H
-#define CASSANDRA_POLICY_H
+#ifndef STASIS_POLICY_H
+#define STASIS_POLICY_H
 
-#include "cassandra_event.h"
+#include "stasis_event.h"
 
 #define POL_MAX_ARGS 5
 #define POL_MAX_SEL 4 /* selectors per hook */
@@ -189,7 +189,7 @@ struct pol_proc {
 };
 
 struct pol_event {
-	struct cass_hdr h; /* type EV_POLICY */
+	struct stasis_hdr h; /* type EV_POLICY */
 	u32 hook_id;
 	u8 sel; /* which selector matched; 0xff when the hook has none */
 	u8 acted; /* ACT_* the kernel did */

@@ -39,6 +39,7 @@ MIN_PASSPHRASE_LEN = 12
 
 _FILE_MAGIC = b"CSV1"
 _KEY_MAGIC = b"CSK1"
+# Keeps the pre-0.3.0 name on purpose: changing it would invalidate existing data.
 _META_AAD = b"cassandra-vault-meta-v1"
 CHUNK = 1 << 20
 _TAG = 16

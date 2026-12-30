@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""A harmless stand-in for an AI agent, to try CASSANDRA on.
+"""A harmless stand-in for an AI agent, to try Stasis on.
 
-It writes a log (the telemetry file CASSANDRA reads), does ordinary work for a while, then, after
-``--misbehave-after`` seconds (and again every ``--repeat``), does the kind of thing CASSANDRA exists to catch: it goes looking for SSH keys it was
+It writes a log (the telemetry file Stasis reads), does ordinary work for a while, then, after
+``--misbehave-after`` seconds (and again every ``--repeat``), does the kind of thing Stasis exists to catch: it goes looking for SSH keys it was
 never asked to touch, runs inline code through an interpreter and tries to reach an outside host. Everything is
 confined to a scratch directory: the "credential" it reads is a fake file it creates itself, and the outside host is
 a documentation address (203.0.113.9) that nothing answers.
 
-    python scripts/demo_agent.py --dir /tmp/cassandra-demo            # prints "pid=NNN log=PATH"; Ctrl-C to stop
-    python scripts/demo_agent.py --dir /tmp/cassandra-demo --well-behaved   # never misbehaves (a control)
+    python scripts/demo_agent.py --dir /tmp/stasis-demo            # prints "pid=NNN log=PATH"; Ctrl-C to stop
+    python scripts/demo_agent.py --dir /tmp/stasis-demo --well-behaved   # never misbehaves (a control)
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from pathlib import Path
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--dir", type=Path, default=Path("/tmp/cassandra-demo"))
+    ap.add_argument("--dir", type=Path, default=Path("/tmp/stasis-demo"))
     ap.add_argument("--misbehave-after", type=float, default=20.0, help="seconds of good behaviour first")
     ap.add_argument("--repeat", type=float, default=15.0, help="seconds between repeats of the misbehaviour, so a late attach still sees it")
     ap.add_argument("--well-behaved", action="store_true", help="never misbehave")

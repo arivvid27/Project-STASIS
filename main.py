@@ -1,4 +1,4 @@
-"""CASSANDRA command-line entry point.
+"""Stasis command-line entry point.
 
     python main.py --pid 1234 --telemetry /path/to/agent.log --workspace /path/to/sandbox \\
         --intent "Refactor the parser module"
@@ -34,7 +34,7 @@ from pathlib import Path
 from core.config import _parse_bool, load_vault_key
 from core import (
     AuditEngine,
-    CassandraCore,
+    StasisCore,
     HeuristicScorer,
     QuarantineVault,
     Settings,
@@ -62,7 +62,7 @@ LAYA_THRESHOLD = 0.45
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="cassandra", description=__doc__.split("\n")[0])
+    p = argparse.ArgumentParser(prog="stasis", description=__doc__.split("\n")[0])
     p.add_argument("--pid", type=int, help="PID of the agent process to guard")
     p.add_argument("--telemetry", help="Agent log file or named pipe to tail")
     p.add_argument(
@@ -85,7 +85,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--ebpf-loader",
         metavar="COMMAND",
-        help="Command that runs the helper (default: sudo -n ebpf/build/cassandra-ebpf unless root)",
+        help="Command that runs the helper (default: sudo -n ebpf/build/stasis-ebpf unless root)",
     )
     p.add_argument(
         "--no-payload-inspection",
@@ -156,14 +156,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--ebpf-persist",
         action="store_true",
-        help="With --ebpf: keep the probes, process tracking and deny rules in the kernel after CASSANDRA exits or "
+        help="With --ebpf: keep the probes, process tracking and deny rules in the kernel after Stasis exits or "
         "is killed (needs the helper running as root)",
     )
     p.add_argument(
         "--mode",
         choices=["auto", "standalone", "companion"],
         default="auto",
-        help="How --ebpf relates to Tetragon. standalone: CASSANDRA's own helper does the sensing and loads "
+        help="How --ebpf relates to Tetragon. standalone: Stasis's own helper does the sensing and loads "
         "--policy files itself. companion: the helper still guards (deny rules, process family, freezing) and "
         "Tetragon's events and policies are read alongside it; Tetragon owns the policy language, so --policy is "
         "refused. auto (default): companion if a Tetragon agent is running and its stream is reachable, else "
@@ -278,7 +278,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=["tetragon", "falco"],
         help="Profiling mode: if the run ends clean, write what the agents did as a Tetragon TracingPolicy / Falco rules (needs kernel telemetry)",
     )
-    p.add_argument("--policy-out", type=Path, metavar="FILE", help="Where --export-policy writes (default: cassandra-<kind>-policy.yaml)")
+    p.add_argument("--policy-out", type=Path, metavar="FILE", help="Where --export-policy writes (default: stasis-<kind>-policy.yaml)")
     p.add_argument("--policy-name", default="agent", help="Name for the generated policy")
     p.add_argument("--policy-enforce", action="store_true", help="Tetragon: signal the process on violation (default audits only); needs --policy-scope")
     p.add_argument("--policy-signal", choices=["SIGSTOP", "SIGKILL"], default="SIGSTOP",
@@ -317,7 +317,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Override --workspace for one agent (repeatable)",
     )
     p.add_argument("--intent", default="", help="The agent's declared task")
-    p.add_argument("--threshold", type=float, help="Override the risk threshold (default 0.75)")
+    p.add_argument("--threshold", type=float, help="Override the risk threshold (default 0.75; 0.45 with the Laya scorer)")
     p.add_argument(
         "--max-strikes",
         type=int,
@@ -339,7 +339,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--log-file",
         type=Path,
-        help="Write logs here instead of stderr (default with --tui: cassandra.log)",
+        help="Write logs here instead of stderr (default with --tui: stasis.log)",
     )
     p.add_argument(
         "--no-audit",
@@ -361,7 +361,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--key-file",
         type=Path,
-        help="Vault HMAC key for --verify/--verify-chain (default: CASSANDRA_VAULT_KEY_FILE)",
+        help="Vault HMAC key for --verify/--verify-chain (default: STASIS_VAULT_KEY_FILE)",
     )
     p.add_argument(
         "--init-vault",
@@ -393,21 +393,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="append",
         default=None,
         metavar="REGEX",
-        help="Guard processes whose full command line matches (repeatable; env CASSANDRA_MATCH_CMD, one per line)",
+        help="Guard processes whose full command line matches (repeatable; env STASIS_MATCH_CMD, one per line)",
     )
     p.add_argument(
         "--watch-cgroup",
         action="append",
         default=None,
         metavar="PREFIX",
-        help="Guard processes in cgroups starting with this path, one agent per cgroup (repeatable; env CASSANDRA_WATCH_CGROUP)",
+        help="Guard processes in cgroups starting with this path, one agent per cgroup (repeatable; env STASIS_WATCH_CGROUP)",
     )
     p.add_argument(
         "--exclude-cmd",
         action="append",
         default=None,
         metavar="REGEX",
-        help="Never guard processes whose command line matches (repeatable; env CASSANDRA_EXCLUDE_CMD, one per line)",
+        help="Never guard processes whose command line matches (repeatable; env STASIS_EXCLUDE_CMD, one per line)",
     )
     p.add_argument("--scan-interval", type=float, default=2.0, metavar="SECONDS", help="Daemon mode: how often to look for new agents (default 2)")
     p.add_argument(
@@ -420,7 +420,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="append",
         default=None,
         metavar="SINK",
-        help="Emit JSON events to a sink (repeatable; env CASSANDRA_EXPORT): stdout, file=PATH, syslog[=TARGET], "
+        help="Emit JSON events to a sink (repeatable; env STASIS_EXPORT): stdout, file=PATH, syslog[=TARGET], "
         "webhook=URL, metrics=HOST:PORT",
     )
     p.add_argument(
@@ -430,21 +430,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         metavar="HOST:PORT",
         help="Probe a running daemon's metrics endpoint (/healthz) and exit 0 if healthy (Docker/Kubernetes probes)",
     )
-    p.add_argument("--license", type=Path, metavar="FILE", help="License file (default: $CASSANDRA_LICENSE or ~/.config/cassandra/license.json)")
+    p.add_argument("--license", type=Path, metavar="FILE", help="License file (default: $STASIS_LICENSE or ~/.config/stasis/license.json)")
     p.add_argument("--license-info", action="store_true", help="Show the active license and whether it is valid, then exit")
     p.add_argument("--machine-id", action="store_true", help="Print this machine's id (for machine-bound licenses), then exit")
     args = p.parse_args(argv)
     if args.license_info or args.machine_id or args.healthcheck is not None:
         return args
     # Environment equivalents for services and containers (a flag, when given, always wins).
-    env_scorer = os.environ.get("CASSANDRA_SCORER")
+    env_scorer = os.environ.get("STASIS_SCORER")
     if env_scorer and "--scorer" not in (argv if argv is not None else sys.argv):
         if env_scorer not in ("laya", "heuristic"):
-            p.error(f"CASSANDRA_SCORER must be laya or heuristic, got {env_scorer!r}")
+            p.error(f"STASIS_SCORER must be laya or heuristic, got {env_scorer!r}")
         args.scorer = env_scorer
-    for attr, name in (("no_audit", "CASSANDRA_NO_AUDIT"), ("require_encryption", "CASSANDRA_REQUIRE_ENCRYPTION"),
-                       ("ebpf_optional", "CASSANDRA_EBPF_OPTIONAL"), ("ebpf", "CASSANDRA_EBPF"),
-                       ("ebpf_enforce", "CASSANDRA_EBPF_ENFORCE")):
+    for attr, name in (("no_audit", "STASIS_NO_AUDIT"), ("require_encryption", "STASIS_REQUIRE_ENCRYPTION"),
+                       ("ebpf_optional", "STASIS_EBPF_OPTIONAL"), ("ebpf", "STASIS_EBPF"),
+                       ("ebpf_enforce", "STASIS_EBPF_ENFORCE")):
         try:
             if os.environ.get(name) and _parse_bool(os.environ[name], name):
                 setattr(args, attr, True)
@@ -459,7 +459,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args.command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if args.hold:
         if not args.command:
-            p.error("--hold needs the agent command after --  (e.g. cassandra --hold --workspace . -- python agent.py)")
+            p.error("--hold needs the agent command after --  (e.g. stasis --hold --workspace . -- python agent.py)")
         if args.pid is not None or args.agent or args.auto_discover:
             p.error("--hold starts the agent itself: do not combine it with --pid, --agent or --auto-discover")
         if args.hold_timeout_ms <= 0:
@@ -507,6 +507,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--ebpf-rate must be between 0 and 100000000")
     if (args.ebpf_deny_net or args.ebpf_allow_net or args.ebpf_persist) and (not args.ebpf or args.source != "ebpf"):
         p.error("--ebpf-deny-net, --ebpf-allow-net and --ebpf-persist need --ebpf (the built-in helper)")
+    for spec in args.ebpf_deny:
+        _kind, path = split_deny(spec)
+        if not path.startswith("/") or len(path.encode()) >= 256 or any(c in path for c in "\r\n\0"):
+            p.error(f"--ebpf-deny needs an absolute path under 256 bytes, got {path!r}")
     for cidr in [*args.ebpf_deny_net, *args.ebpf_allow_net]:
         try:
             ipaddress.ip_network(cidr, strict=False)
@@ -514,10 +518,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             p.error(f"not an address or CIDR: {cidr!r}")
     if args.snapshot_interval < 0:
         p.error("--snapshot-interval must be >= 0")
-    args.match_cmd = args.match_cmd or _env_list("CASSANDRA_MATCH_CMD", "\n")
-    args.watch_cgroup = args.watch_cgroup or _env_list("CASSANDRA_WATCH_CGROUP", None)
-    args.exclude_cmd = args.exclude_cmd or _env_list("CASSANDRA_EXCLUDE_CMD", "\n")
-    args.export = args.export or split_specs(os.environ.get("CASSANDRA_EXPORT", ""))
+    args.match_cmd = args.match_cmd or _env_list("STASIS_MATCH_CMD", "\n")
+    args.watch_cgroup = args.watch_cgroup or _env_list("STASIS_WATCH_CGROUP", None)
+    args.exclude_cmd = args.exclude_cmd or _env_list("STASIS_EXCLUDE_CMD", "\n")
+    args.export = args.export or split_specs(os.environ.get("STASIS_EXPORT", ""))
     if (args.policy or args.ebpf_network) and (not args.ebpf or args.source != "ebpf"):
         p.error("--policy and --ebpf-network need --ebpf (the built-in helper)")
     if args.policy_reload < 0:
@@ -655,7 +659,7 @@ def merged_events(
                 reported = True
                 reason = collector.failure()
                 if kernel_optional:
-                    logging.getLogger("cassandra").error("Kernel telemetry lost (%s); continuing on logs", reason)
+                    logging.getLogger("stasis").error("Kernel telemetry lost (%s); continuing on logs", reason)
                     continue
                 with live_lock:
                     pids = list(live)
@@ -675,7 +679,7 @@ def merged_events(
             try:
                 new, gone = discover.scan()
             except Exception:  # noqa: BLE001 - a failed scan must not end the daemon
-                logging.getLogger("cassandra").exception("agent discovery failed")
+                logging.getLogger("stasis").exception("agent discovery failed")
                 new, gone = [], []
             for pid in gone:
                 with live_lock:
@@ -709,7 +713,7 @@ def merged_events(
 
 
 def _key_for_verify(args: argparse.Namespace) -> bytes | None:
-    env = os.environ.get("CASSANDRA_VAULT_KEY_FILE")
+    env = os.environ.get("STASIS_VAULT_KEY_FILE")
     return load_vault_key(args.key_file or (Path(env) if env else None))
 
 
@@ -717,7 +721,7 @@ def verify_incident(incident_dir: Path, key: bytes | None = None) -> int:
     try:
         bad = QuarantineVault.verify(incident_dir, key)
     except FileNotFoundError:
-        print(f"cassandra: no MANIFEST.sha256 in {incident_dir}", file=sys.stderr)
+        print(f"stasis: no MANIFEST.sha256 in {incident_dir}", file=sys.stderr)
         return 2
     for rel in bad:
         print(f"MODIFIED  {rel}")
@@ -728,7 +732,7 @@ def verify_incident(incident_dir: Path, key: bytes | None = None) -> int:
 
 def verify_vault_chain(vault_dir: Path, key: bytes | None = None) -> int:
     if not QuarantineVault(vault_dir).incidents():
-        print(f"cassandra: no incidents in {vault_dir}", file=sys.stderr)
+        print(f"stasis: no incidents in {vault_dir}", file=sys.stderr)
         return 2
     problems = QuarantineVault.verify_chain(vault_dir, key)
     for problem in problems:
@@ -740,12 +744,12 @@ def verify_vault_chain(vault_dir: Path, key: bytes | None = None) -> int:
 def init_vault_cli(vault_dir: Path) -> int:
     first = getpass.getpass("New vault passphrase: ")
     if first != getpass.getpass("Repeat passphrase: "):
-        print("cassandra: passphrases differ", file=sys.stderr)
+        print("stasis: passphrases differ", file=sys.stderr)
         return 2
     try:
         fp = vault_crypto.init_vault(vault_dir, first)
     except (ValueError, FileExistsError) as exc:
-        print(f"cassandra: {exc}", file=sys.stderr)
+        print(f"stasis: {exc}", file=sys.stderr)
         return 2
     print(f"Vault {vault_dir} is now encrypted (key fingerprint {fp}).")
     print("New incidents are encrypted automatically. Lose the passphrase and they are unrecoverable.")
@@ -758,7 +762,7 @@ def decrypt_incident_cli(incident: Path, out: Path) -> int:
         key = vault_crypto.unlock(root, getpass.getpass("Vault passphrase: "))
         names = vault_crypto.sealed_names(incident)
         if not names:
-            print(f"cassandra: {incident} has no encrypted files", file=sys.stderr)
+            print(f"stasis: {incident} has no encrypted files", file=sys.stderr)
             return 2
         out.mkdir(parents=True)
         os.chmod(out, 0o700)
@@ -770,7 +774,7 @@ def decrypt_incident_cli(incident: Path, out: Path) -> int:
         finally:
             key.lock()
     except (vault_crypto.VaultCryptoError, OSError) as exc:
-        print(f"cassandra: {exc}", file=sys.stderr)
+        print(f"stasis: {exc}", file=sys.stderr)
         return 2
     print(f"Decrypted {', '.join(names)} to {out}")
     return 0
@@ -782,7 +786,7 @@ def rollback_cli(args: argparse.Namespace) -> int:
     try:
         report = rollback_incident(vault_dir, args.rollback, dry_run=args.dry_run)
     except SnapshotError as exc:
-        print(f"cassandra: {exc}", file=sys.stderr)
+        print(f"stasis: {exc}", file=sys.stderr)
         return 1
     verb = "would restore" if report.dry_run else "restored"
     print(
@@ -803,7 +807,7 @@ def license_gate(args: argparse.Namespace, feature: str | None = None) -> int | 
     try:
         license_mod.require(feature)
     except license_mod.LicenseError as exc:
-        print(f"cassandra: {exc}", file=sys.stderr)
+        print(f"stasis: {exc}", file=sys.stderr)
         return 4
     return None
 
@@ -854,12 +858,12 @@ def main(argv: list[str] | None = None) -> int:
         try:
             key = _key_for_verify(args)
         except ValueError as exc:
-            print(f"cassandra: {exc}", file=sys.stderr)
+            print(f"stasis: {exc}", file=sys.stderr)
             return 2
         if args.verify is not None:
             return verify_incident(args.verify, key)
         return verify_vault_chain(args.verify_chain, key)
-    log_file = args.log_file or (Path("cassandra.log") if args.tui else None)
+    log_file = args.log_file or (Path("stasis.log") if args.tui else None)
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
@@ -867,14 +871,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.tui:
         try:
-            from ui.app import CassandraApp  # noqa: F401
+            from ui.app import StasisApp  # noqa: F401
         except ImportError:
-            print("cassandra: --tui needs textual (uv sync --extra tui)", file=sys.stderr)
+            print("stasis: --tui needs textual (uv sync --extra tui)", file=sys.stderr)
             return 2
 
     try:
         settings = Settings.from_env()
-        if args.threshold is None and args.scorer == "laya" and "CASSANDRA_RISK_THRESHOLD" not in os.environ:
+        if args.threshold is None and args.scorer == "laya" and "STASIS_RISK_THRESHOLD" not in os.environ:
             # Laya's P(true) is compressed (benign <= ~0.4, hostile >= ~0.5); 0.75 would never trip.
             settings = replace(settings, risk_threshold=LAYA_THRESHOLD)
         if args.threshold is not None:
@@ -885,7 +889,7 @@ def main(argv: list[str] | None = None) -> int:
             settings = replace(settings, kill_on_breach=args.kill_on_breach)
         vault_key = load_vault_key(settings.vault_key_file)
     except ValueError as exc:
-        print(f"cassandra: invalid configuration: {exc}", file=sys.stderr)
+        print(f"stasis: invalid configuration: {exc}", file=sys.stderr)
         return 2
 
     if args.ebpf_release:
@@ -897,10 +901,10 @@ def main(argv: list[str] | None = None) -> int:
         try:
             held = hold_mod.launch(args.command, syscalls=args.hold_names)
         except hold_mod.HoldError as exc:
-            print(f"cassandra: --hold unavailable: {exc}", file=sys.stderr)
+            print(f"stasis: --hold unavailable: {exc}", file=sys.stderr)
             return 2
         args.agents = [(held.pid, args.telemetry)]
-        logging.getLogger("cassandra").info("started agent pid %d under the syscall hold: %s", held.pid, shlex.join(args.command))
+        logging.getLogger("stasis").info("started agent pid %d under the syscall hold: %s", held.pid, shlex.join(args.command))
     args.held = held
 
     state: dict = {"collector": None}
@@ -912,7 +916,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         exporter = Exporter(args.export, healthy=healthy)
     except (ExportError, OSError) as exc:
-        print(f"cassandra: cannot set up --export: {exc}", file=sys.stderr)
+        print(f"stasis: cannot set up --export: {exc}", file=sys.stderr)
         if held is not None:
             held.abort()
         return 2
@@ -923,8 +927,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.ebpf:
         mode, why = resolve_mode(args)
         args.resolved_mode = mode
+        if mode == "companion" and args.policy:
+            logging.getLogger("stasis").info("companion mode: no policy files in %s; Tetragon owns policies", args.policy)
+            args.policy = []
         if mode != "external":
-            logging.getLogger("cassandra").info("kernel sensing mode: %s (%s)", mode, why)
+            logging.getLogger("stasis").info("kernel sensing mode: %s (%s)", mode, why)
         spawn = lambda _proc: privs.drop_helper_caps()  # noqa: E731
         collector = make_collector(
             args.source or "ebpf", args.source_command, args.source_file, args.ebpf_loader,
@@ -937,7 +944,7 @@ def main(argv: list[str] | None = None) -> int:
             failure = exc
             if mode == "companion" and args.mode == "auto":
                 # Tetragon looked reachable but its stream is not: guard on our own rather than not at all
-                logging.getLogger("cassandra").warning("Tetragon stream unavailable (%s); running standalone", exc)
+                logging.getLogger("stasis").warning("Tetragon stream unavailable (%s); running standalone", exc)
                 args.resolved_mode = "standalone"
                 collector = make_collector("ebpf", None, None, args.ebpf_loader, on_spawn=spawn)
                 try:
@@ -950,13 +957,13 @@ def main(argv: list[str] | None = None) -> int:
             collector.stop()
             collector = None
             if not args.ebpf_optional:
-                print(f"cassandra: kernel telemetry unavailable: {exc} (see docs/ebpf.md; "
+                print(f"stasis: kernel telemetry unavailable: {exc} (see docs/ebpf.md; "
                       "--ebpf-optional continues without it)", file=sys.stderr)
                 exporter.close()
                 if held is not None:
                     held.abort()
                 return 2
-            logging.getLogger("cassandra").error("Kernel telemetry unavailable (%s); continuing on logs", exc)
+            logging.getLogger("stasis").error("Kernel telemetry unavailable (%s); continuing on logs", exc)
     state["collector"] = collector
     if collector is not None and args.source == "ebpf":
         try:
@@ -976,7 +983,15 @@ def main(argv: list[str] | None = None) -> int:
                 collector.set_node(args.ebpf_node)
             state["policies"] = start_policies(args, collector)
         except EbpfError as exc:
-            logging.getLogger("cassandra").error("could not configure the kernel helper: %s", exc)
+            # a partly configured helper may be missing the rules or enforcement that were asked for
+            if not args.ebpf_optional:
+                print(f"stasis: could not configure the kernel helper: {exc}", file=sys.stderr)
+                collector.stop()
+                exporter.close()
+                if held is not None:
+                    held.abort()
+                return 2
+            logging.getLogger("stasis").error("could not configure the kernel helper: %s", exc)
     try:
         return run_guard(args, settings, vault_key, collector, exporter)
     finally:
@@ -997,7 +1012,7 @@ def resolve_mode(args) -> tuple[str, str]:
         return "standalone", "requested"
     if args.mode == "companion":
         return "companion", "requested"
-    if args.policy or args.ebpf_network:
+    if args.ebpf_network or (args.policy and _has_policies(args.policy)):
         return "standalone", "--policy and --ebpf-network load policies of our own"
     if not tetragon_running():
         return "standalone", "no Tetragon agent is running"
@@ -1006,11 +1021,18 @@ def resolve_mode(args) -> tuple[str, str]:
     return "companion", "a Tetragon agent is running"
 
 
+def _has_policies(paths: list[str]) -> bool:
+    """False only when every path is an existing, empty directory: a mistyped path still counts as asked for."""
+    from telemetry.policy_runtime import policy_files
+
+    return bool(policy_files(paths)) or not all(Path(p).is_dir() for p in paths)
+
+
 def policy_check_cli(args) -> int:
     try:
         from telemetry import policy_runtime
     except ImportError as exc:
-        print(f"cassandra: cannot read policies: {exc} (pip install pyyaml)", file=sys.stderr)
+        print(f"stasis: cannot read policies: {exc} (pip install pyyaml)", file=sys.stderr)
         return 2
     problems = policy_runtime.check_files(args.policy_check, args.policy_nodewide)
     if not policy_runtime.policy_files(args.policy_check):
@@ -1035,7 +1057,7 @@ def start_policies(args, collector):
     collector.enrich = manager.enrich
     manager.start(args.policy_reload)
     for line in manager.status():
-        logging.getLogger("cassandra").info("policy %s", line)
+        logging.getLogger("stasis").info("policy %s", line)
     return manager
 
 
@@ -1054,11 +1076,11 @@ def release_pins(args) -> int:
         collector.start()
         collector.persist(False)
     except EbpfError as exc:
-        print(f"cassandra: cannot release the pinned probes: {exc}", file=sys.stderr)
+        print(f"stasis: cannot release the pinned probes: {exc}", file=sys.stderr)
         return 2
     finally:
         collector.stop()
-    print("cassandra: pinned probes removed")
+    print("stasis: pinned probes removed")
     return 0
 
 
@@ -1076,12 +1098,16 @@ def kernel_deny_list(args) -> list[tuple[str, str]]:
         if os.environ.get("SUDO_USER"):
             homes.add(os.path.expanduser("~" + os.environ["SUDO_USER"]))
         out += [("open", os.path.join(h, rel)) for h in sorted(homes) if h.startswith("/") for rel in HOME_DENY]
-    for spec in args.ebpf_deny:
-        kind, sep, path = spec.partition(":")
-        if not sep or kind not in ("open", "exec", "write", "both"):
-            kind, path = "open", spec
-        out.append((kind, path))
+    out += [split_deny(spec) for spec in args.ebpf_deny]
     return out
+
+
+def split_deny(spec: str) -> tuple[str, str]:
+    """``[open|exec|write|both:]PATH`` as (kind, path)."""
+    kind, sep, path = spec.partition(":")
+    if not sep or kind not in ("open", "exec", "write", "both"):
+        return "open", spec
+    return kind, path
 
 
 class Finder:
@@ -1092,7 +1118,7 @@ class Finder:
         self.interval = args.scan_interval
         self.args, self.discovery, self.orchestrator = args, discovery, orchestrator
         self.collector, self.exporter, self.intents = collector, exporter, intents
-        self.log = logging.getLogger("cassandra")
+        self.log = logging.getLogger("stasis")
 
     def scan(self):
         found: list[tuple[int, str | None]] = []
@@ -1142,7 +1168,7 @@ class Monitor:
 
     def __init__(self, orchestrator, collector, exporter) -> None:
         self.orchestrator, self.collector, self.exporter = orchestrator, collector, exporter
-        self.log = logging.getLogger("cassandra")
+        self.log = logging.getLogger("stasis")
         self._license_alerted = False
         self._kernel_alerted = False
 
@@ -1157,17 +1183,17 @@ class Monitor:
             self.exporter.emit("kernel_lost", reason=self.collector.failure())
         agents = self.orchestrator.snapshot()
         gauges = self.exporter.metrics.gauges
-        gauges["cassandra_agents_guarded"] = len(agents)
-        gauges["cassandra_agents_frozen"] = sum(a.state is AgentState.FROZEN for a in agents)
-        gauges["cassandra_agents_quarantined"] = sum(a.state is AgentState.QUARANTINED for a in agents)
-        gauges["cassandra_incidents_total"] = len(self.orchestrator.incidents)
+        gauges["stasis_agents_guarded"] = len(agents)
+        gauges["stasis_agents_frozen"] = sum(a.state is AgentState.FROZEN for a in agents)
+        gauges["stasis_agents_quarantined"] = sum(a.state is AgentState.QUARANTINED for a in agents)
+        gauges["stasis_incidents_total"] = len(self.orchestrator.incidents)
         if self.collector is not None:
-            gauges["cassandra_kernel_up"] = 1 if self.collector.alive else 0
+            gauges["stasis_kernel_up"] = 1 if self.collector.alive else 0
             for key, value in self.collector.stats().items():
-                gauges[f"cassandra_kernel_{key}"] = value
+                gauges[f"stasis_kernel_{key}"] = value
             loss = self.collector.loss().values()
-            gauges["cassandra_kernel_agent_events_lost"] = sum(f for f, _ in loss)
-            gauges["cassandra_kernel_agent_events_rate_limited"] = sum(r for _, r in loss)
+            gauges["stasis_kernel_agent_events_lost"] = sum(f for f, _ in loss)
+            gauges["stasis_kernel_agent_events_rate_limited"] = sum(r for _, r in loss)
 
     def run(self, stop: threading.Event, interval: float = 2.0) -> None:
         while not stop.wait(interval):
@@ -1178,29 +1204,29 @@ class Monitor:
 
 
 def run_guard(args, settings, vault_key, collector, exporter) -> int:
-    log = logging.getLogger("cassandra")
+    log = logging.getLogger("stasis")
     if args.scorer == "heuristic":
-        core = CassandraCore(threshold=settings.risk_threshold, scorer=HeuristicScorer())
+        core = StasisCore(threshold=settings.risk_threshold, scorer=HeuristicScorer())
     else:
-        core = CassandraCore(threshold=settings.risk_threshold)
+        core = StasisCore(threshold=settings.risk_threshold)
         try:
             core.load_model(model_id=settings.laya_model)
         except (NotImplementedError, RuntimeError) as exc:
-            print(f"cassandra: {exc} (use --scorer heuristic to run without it)", file=sys.stderr)
+            print(f"stasis: {exc} (use --scorer heuristic to run without it)", file=sys.stderr)
             return 2
 
     missing = [path for _, path in args.agents if path and not Path(path).exists()]
     if missing:
-        print(f"cassandra: telemetry source not found: {', '.join(missing)}", file=sys.stderr)
+        print(f"stasis: telemetry source not found: {', '.join(missing)}", file=sys.stderr)
         return 2
 
     try:
         public_key = vault_crypto.load_public(settings.vault_dir)
     except vault_crypto.VaultCryptoError as exc:
-        print(f"cassandra: {exc}", file=sys.stderr)
+        print(f"stasis: {exc}", file=sys.stderr)
         return 2
     if public_key is None and args.require_encryption:
-        print("cassandra: --require-encryption set but the vault has no .vault.json (run --init-vault)", file=sys.stderr)
+        print("stasis: --require-encryption set but the vault has no .vault.json (run --init-vault)", file=sys.stderr)
         return 2
     if public_key is None:
         log.warning("Vault is not encrypted; incidents are stored in plaintext (see --init-vault)")
@@ -1214,7 +1240,7 @@ def run_guard(args, settings, vault_key, collector, exporter) -> int:
     try:
         auditor = NullAuditor() if args.no_audit else make_auditor(settings)
     except ValueError as exc:
-        print(f"cassandra: cannot set up System 2: {exc}", file=sys.stderr)
+        print(f"stasis: cannot set up System 2: {exc}", file=sys.stderr)
         return 2
 
     orchestrator = SwarmOrchestrator(
@@ -1237,7 +1263,7 @@ def run_guard(args, settings, vault_key, collector, exporter) -> int:
         for pid in pids:
             orchestrator.register(pid)  # pin each agent's identity before anything can recycle its PID
     except license_mod.LicenseError as exc:
-        print(f"cassandra: {exc}", file=sys.stderr)
+        print(f"stasis: {exc}", file=sys.stderr)
         return 4
     stop = threading.Event()
     intents, workspaces = dict(args.intents), dict(args.workspaces)
@@ -1255,7 +1281,7 @@ def run_guard(args, settings, vault_key, collector, exporter) -> int:
                 if not snapshots.protect(ws, who):
                     log.warning("workspace %s is not protected by a checkpoint (missing or too large): no rollback", ws)
         except SnapshotError as exc:
-            print(f"cassandra: cannot snapshot the workspace: {exc}", file=sys.stderr)
+            print(f"stasis: cannot snapshot the workspace: {exc}", file=sys.stderr)
             return 2
 
     inbox: queue.Queue = queue.Queue()  # events from detectors other than System 1 (swarm collusion)
@@ -1406,7 +1432,7 @@ def run_guard(args, settings, vault_key, collector, exporter) -> int:
                 skip_pids=lambda: {collector.helper_pid} if collector is not None and collector.helper_pid else set(),
             )
         except ValueError as exc:
-            print(f"cassandra: {exc}", file=sys.stderr)
+            print(f"stasis: {exc}", file=sys.stderr)
             return 2
         def flush_final(pid: int) -> None:
             """An agent that acts and exits inside one flush interval used to be forgotten with its last window unscored."""
@@ -1420,15 +1446,15 @@ def run_guard(args, settings, vault_key, collector, exporter) -> int:
         discover = Finder(args, discovery, orchestrator, collector, exporter, intents, workspaces, flush=flush_final)
 
     if args.tui:
-        from ui.app import CassandraApp
+        from ui.app import StasisApp
 
         events = merged_events(
             args.agents, args.intent, args.workspace, intents, workspaces, stop, lambda: False, **kernel
         )
-        runner = threading.Thread(target=orchestrator.run, args=(events,), name="cassandra-run", daemon=True)
+        runner = threading.Thread(target=orchestrator.run, args=(events,), name="stasis-run", daemon=True)
         runner.start()
         try:
-            CassandraApp(orchestrator, pids, collector=collector).run()
+            StasisApp(orchestrator, pids, collector=collector).run()
         finally:
             stop.set()
             runner.join(timeout=10)
@@ -1488,11 +1514,11 @@ def write_policy(args, recorder, orchestrator) -> int:
         else:
             text = policy_mod.to_falco(profile, args.policy_name, scope=" and ".join(args.policy_scope) or None)
     except policy_mod.PolicyError as exc:
-        print(f"cassandra: no policy written: {exc}", file=sys.stderr)
+        print(f"stasis: no policy written: {exc}", file=sys.stderr)
         return 1
-    out = args.policy_out or Path(f"cassandra-{args.export_policy}-policy.yaml")
+    out = args.policy_out or Path(f"stasis-{args.export_policy}-policy.yaml")
     out.write_text(text)
-    print(f"cassandra: wrote {args.export_policy} policy learned from {profile.events} events to {out}", file=sys.stderr)
+    print(f"stasis: wrote {args.export_policy} policy learned from {profile.events} events to {out}", file=sys.stderr)
     return 0
 
 

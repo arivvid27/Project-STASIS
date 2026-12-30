@@ -45,7 +45,7 @@ def test_sensitive_directories_are_never_allowed_by_default():
 def test_tetragon_policy_is_valid_yaml_in_audit_mode():
     text = to_tetragon(recorded().snapshot(), "My Agent")
     doc = yaml.safe_load(text)
-    assert doc["kind"] == "TracingPolicy" and doc["metadata"]["name"] == "cassandra-my-agent"
+    assert doc["kind"] == "TracingPolicy" and doc["metadata"]["name"] == "stasis-my-agent"
     calls = {k["call"]: k for k in doc["spec"]["kprobes"]}
     assert set(calls) == {"security_bprm_check", "security_file_permission", "tcp_connect"}
     exec_sel = calls["security_bprm_check"]["selectors"][0]
@@ -86,10 +86,10 @@ def test_falco_rules_are_valid_yaml():
     kinds = [next(iter(i)) for i in items]
     assert kinds.count("rule") == 3 and "list" in kinds
     rules = {i["rule"]: i for i in items if "rule" in i}
-    exec_rule = rules["CASSANDRA my_agent unexpected exec"]
-    assert "not proc.exepath in (cassandra_my_agent_execs)" in exec_rule["condition"]
-    assert "proc.name in (cassandra_my_agent_comms)" in exec_rule["condition"]
-    assert "pid=%proc.pid" in exec_rule["output"]  # so CASSANDRA's own Falco source can attribute it
+    exec_rule = rules["Stasis my_agent unexpected exec"]
+    assert "not proc.exepath in (stasis_my_agent_execs)" in exec_rule["condition"]
+    assert "proc.name in (stasis_my_agent_comms)" in exec_rule["condition"]
+    assert "pid=%proc.pid" in exec_rule["output"]  # so Stasis's own Falco source can attribute it
 
 
 def test_falco_scope_override_and_missing_scope():

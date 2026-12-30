@@ -134,3 +134,14 @@ def test_auto_picks_companion_only_when_tetragon_is_there(monkeypatch):
     assert cli.resolve_mode(args("--mode", "standalone"))[0] == "standalone"
     ext = cli.parse_args(["--pid", "1", "--telemetry", "x", "--source", "tetragon"])
     assert cli.resolve_mode(ext)[0] == "external"
+
+
+def test_an_empty_policy_directory_does_not_rule_out_companion_mode(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "tetragon_running", lambda: True)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/tetra")
+    policies = tmp_path / "policies"
+    policies.mkdir()
+    a = args("--policy", str(policies))  # what the systemd unit passes on a fresh install
+    assert cli.resolve_mode(a)[0] == "companion"
+    (policies / "p.yaml").write_text("kind: TracingPolicy\n")
+    assert cli.resolve_mode(a)[0] == "standalone"

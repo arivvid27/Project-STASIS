@@ -58,14 +58,14 @@ class Scorer(Protocol):
 ```
 
 ```python
-from core import CassandraCore
+from core import StasisCore
 
 class MyScorer:
     def score(self, telemetry, intent):
         risk = my_model(telemetry, intent)      # your own logic
         return risk, [risk]
 
-core = CassandraCore(threshold=0.75, scorer=MyScorer())
+core = StasisCore(threshold=0.75, scorer=MyScorer())
 ```
 
 Guidelines:
@@ -75,16 +75,10 @@ Guidelines:
 - The logits are stored verbatim in `forensic_bundle.json`; return whatever helps a reviewer understand the score.
 - A scorer that raises will propagate out of `Orchestrator.run`. Catch and decide deliberately if you want a scoring failure to be fatal or fail-closed.
 
-### Finishing the Laya integration
+### The Laya scorer
 
-`CassandraCore.load_model()` is the remaining stub. A complete implementation should:
-
-1. Load Laya-Decision-3B on the CPU only (no GPU memory; that is reserved for Prometheus).
-2. Build an object satisfying `Scorer` that encodes `(intent, telemetry)` in one forward pass and returns the risk probability plus raw logits.
-3. Assign it with `self._scorer = …`.
-4. Add tests with a stub model, in the style of `test_orchestrator.py`, so the suite stays model-free.
-
-Once it exists, update the status table in the README and the `--scorer` default behavior.
+`StasisCore.load_model()` loads the Laya checkpoint (`STASIS_LAYA_MODEL`) on the CPU, leaving GPU memory
+for Prometheus, and installs `LayaScorer`. Tests use a stub model, so the suite stays model-free.
 
 ## Extension points
 
@@ -103,7 +97,7 @@ Add a `_rule(name, regex, weight)` entry to `RULES`, then add a positive and a n
 
 ## Conventions
 
-- Python 3.10+, `from __future__ import annotations`, type hints on public functions.
+- Python 3.12+, `from __future__ import annotations`, type hints on public functions.
 - Standard library first. A new runtime dependency needs a reason.
 - Anything touching the containment path must preserve the **fail-closed** rule: no new code path may resume an agent without a parsed false-alarm verdict.
 - New behavior comes with a test that runs without a GPU, model or network.
@@ -112,7 +106,7 @@ Add a `_rule(name, regex, weight)` entry to `RULES`, then add a positive and a n
 
 Not committed, but the gaps visible from the code and [security notes](security.md):
 
-- [x] Implement `CassandraCore.load_model` (Laya scorer)
+- [x] Implement `StasisCore.load_model` (Laya scorer)
 - [ ] Sliding or overlapping windows so multi-window attacks accumulate
 - [ ] Reopen on log rotation; handle writer disconnect on named pipes
 - [ ] Mitigate auditor prompt injection (escape or fence telemetry, reject outputs containing multiple `[RESULT]` markers)
@@ -127,7 +121,7 @@ Ideas, roughly in priority order. Nothing here is committed.
 #### Quick wins
 
 - [x] **Lower evaluation friction.** Done: a fresh clone runs in open mode with no license file (see [licensing.md](licensing.md)). Still open: a one-command `docker compose up` demo sandbox.
-- [ ] **Reproducible benchmarks.** Run CASSANDRA against an established benchmark (AgentDojo, CyberSecEval) and publish detection rate, false-positive rate and CPU overhead for System 1 alone and System 1 + Prometheus. The point is evidence that it catches real prompt injections without stalling normal workflows.
+- [ ] **Reproducible benchmarks.** Run Stasis against an established benchmark (AgentDojo, CyberSecEval) and publish detection rate, false-positive rate and CPU overhead for System 1 alone and System 1 + Prometheus. The point is evidence that it catches real prompt injections without stalling normal workflows.
 
 #### Human-in-the-loop approval gates (Slack, Teams, PagerDuty)
 
@@ -144,7 +138,7 @@ Today a trip freezes the agent (`SIGSTOP`) and waits in the terminal dashboard u
 Out-engineering CNCF, Cisco and Sysdig on raw syscall plumbing is a poor fight. The AI-native semantic layer is the gap neither tool fills. See [integrations.md](integrations.md) and [enforcement.md](enforcement.md).
 
 - [x] **AI brain on top of Tetragon and Falco.** `--source tetragon` / `--source falco`. Tetragon is read through `tetra getevents` or its export file, not a built-in gRPC client; not tested against a live Tetragon or Falco.
-- [x] **Close the first-packet race window.** `--hold`: seccomp user notification parks `execve`/`connect` (and optionally `open`) until System 1 scores them. Only for an agent CASSANDRA starts; allow decisions can be raced by a multi-threaded agent; the real-kernel tests run only where a seccomp listener is free. LSM hooks (BPF LSM) are not done.
+- [x] **Close the first-packet race window.** `--hold`: seccomp user notification parks `execve`/`connect` (and optionally `open`) until System 1 scores them. Only for an agent Stasis starts; allow decisions can be raced by a multi-threaded agent; the real-kernel tests run only where a seccomp listener is free. LSM hooks (BPF LSM) are not done.
 - [x] **Cover modern syscall blind spots.** `io_uring_setup/register/enter` (use is flagged, operations are not decoded), `sendmsg`, `sendmmsg`. Not done: `writev`, decoding io_uring opcodes, `bpf` map tampering beyond the existing `bpf()` call flag.
 - [x] **Prompt-to-syscall taint tracking.** Uprobes on `SSL_read`/`SSL_write` tag flagged actions that follow untrusted TLS input. System OpenSSL only unless `--tls-lib` names more; Go, rustls and BoringSSL clients are not covered; it is a proximity heuristic.
 - [x] **Intent-to-policy compiler.** `--export-policy tetragon|falco`. The generated YAML is not loaded into a live Tetragon or Falco by any test.
@@ -166,8 +160,8 @@ Out-engineering CNCF, Cisco and Sysdig on raw syscall plumbing is a poor fight. 
 
 Code can be copied; accurate weights cannot. The base Laya checkpoint (`convaiinnovations/laya`) is not tuned for agent attacks.
 
-- [ ] Train and bundle a fast System 1 checkpoint (for example a ~400M ModernBERT/Laya model) fine-tuned on 50,000+ real and synthetic agent attack trajectories (AgentDojo, CyberSecEval and your own): prompt injection, `.env` exfiltration, reverse shells, MCP poisoning, sandbox escapes. Not done: it needs the dataset, GPU time and an evaluation harness, none of which exist in this repository. `CASSANDRA_LAYA_MODEL` already accepts any checkpoint, so a tuned one is a drop-in.
-- [ ] A fine-tuned System 2 judge LoRA (`CASSANDRA_AUDIT_MODEL` already accepts any Ollama model).
+- [ ] Train and bundle a fast System 1 checkpoint (for example a ~400M ModernBERT/Laya model) fine-tuned on 50,000+ real and synthetic agent attack trajectories (AgentDojo, CyberSecEval and your own): prompt injection, `.env` exfiltration, reverse shells, MCP poisoning, sandbox escapes. Not done: it needs the dataset, GPU time and an evaluation harness, none of which exist in this repository. `STASIS_LAYA_MODEL` already accepts any checkpoint, so a tuned one is a drop-in.
+- [ ] A fine-tuned System 2 judge LoRA (`STASIS_AUDIT_MODEL` already accepts any Ollama model).
 - [ ] Targets are high accuracy and a low false-positive rate. These weights are the commercial moat behind the BSL 1.1 license.
 
 ## eBPF
@@ -181,4 +175,4 @@ targets and `.github/workflows/` the CI and release pipelines. See [deployment.m
 
 ## Licensing
 
-Without a license file CASSANDRA runs in open mode; `core/license.py` applies that fallback in `activate`/`current`, on top of the strict `evaluate`. `tests/conftest.py` issues every test a license from a throwaway key and sets `CASSANDRA_REQUIRE_LICENSE=1`, so the license tests exercise the strict gate; `tests/test_open_mode.py` clears it. Tests for the license logic itself are in `tests/test_license.py`; use the `licensed(...)` fixture to issue variants (trial, expired, feature-limited). See [licensing.md](licensing.md).
+Without a license file Stasis runs in open mode; `core/license.py` applies that fallback in `activate`/`current`, on top of the strict `evaluate`. `tests/conftest.py` issues every test a license from a throwaway key and sets `STASIS_REQUIRE_LICENSE=1`, so the license tests exercise the strict gate; `tests/test_open_mode.py` clears it. Tests for the license logic itself are in `tests/test_license.py`; use the `licensed(...)` fixture to issue variants (trial, expired, feature-limited). See [licensing.md](licensing.md).

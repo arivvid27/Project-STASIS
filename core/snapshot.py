@@ -2,7 +2,7 @@
 
 The vault already mirrors the workspace *after* a breach, so if the agent corrupted or deleted
 half a repository, a human cleans up. This module keeps a clean checkpoint of the workspace while
-the agent runs, so a confirmed breach can be undone with ``cassandra --rollback <incident_id>``.
+the agent runs, so a confirmed breach can be undone with ``stasis --rollback <incident_id>``.
 
 Backends:
 
@@ -37,7 +37,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-log = logging.getLogger("cassandra")
+log = logging.getLogger("stasis")
 
 BACKENDS = ("auto", "copy", "btrfs", "overlay")
 DEFAULT_MAX_BYTES = 1 << 30
@@ -246,7 +246,7 @@ class SnapshotManager:
             if ws.busy or (ws.latest is not None and self._clock() - ws.last_taken < self.interval_s):
                 return
             ws.busy = True
-        threading.Thread(target=self._checkpoint_thread, args=(ws,), name="cassandra-snapshot", daemon=True).start()
+        threading.Thread(target=self._checkpoint_thread, args=(ws,), name="stasis-snapshot", daemon=True).start()
 
     def _checkpoint_thread(self, ws: _Workspace) -> None:
         try:
@@ -372,7 +372,7 @@ class SnapshotManager:
 
     def _mount(self, workspace: Path, base: Path) -> None:
         opts = f"lowerdir={workspace},upperdir={base / 'upper'},workdir={base / 'work'}"
-        result = self._run(["mount", "-t", "overlay", "cassandra-overlay", "-o", opts, str(workspace)],
+        result = self._run(["mount", "-t", "overlay", "stasis-overlay", "-o", opts, str(workspace)],
                            capture_output=True, text=True)
         if result.returncode:
             raise SnapshotError(f"overlay mount failed: {result.stderr.strip()}")
@@ -469,7 +469,7 @@ def _rollback_overlay(vault_root: Path, record: dict, dry_run: bool, run) -> Rol
     for sub in ("upper", "work"):
         (base / sub).mkdir(mode=0o700)
     opts = f"lowerdir={workspace},upperdir={upper},workdir={base / 'work'}"
-    result = run(["mount", "-t", "overlay", "cassandra-overlay", "-o", opts, str(workspace)], capture_output=True, text=True)
+    result = run(["mount", "-t", "overlay", "stasis-overlay", "-o", opts, str(workspace)], capture_output=True, text=True)
     if result.returncode:
         raise SnapshotError(f"overlay remount failed: {result.stderr.strip()}")
     return RollbackReport(record["incident"], str(workspace), "overlay", 0, changed, 0, False)

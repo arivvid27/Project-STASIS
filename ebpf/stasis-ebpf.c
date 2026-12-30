@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * cassandra-ebpf: loads the CASSANDRA kernel probes and streams events as JSON lines.
+ * stasis-ebpf: loads the Stasis kernel probes and streams events as JSON lines.
  *
  * It is the only component that needs privileges (CAP_BPF + CAP_PERFMON, or root); the Python
  * side reads its stdout and writes control commands to its stdin, one per line:
@@ -38,8 +38,8 @@
 #include <unistd.h>
 #include <bpf/btf.h>
 
-#include "cassandra_event.h"
-#include "cassandra_policy.h"
+#include "stasis_event.h"
+#include "stasis_policy.h"
 
 static volatile sig_atomic_t stop;
 static struct bpf_map *tracked_map, *cgroups_map, *stats_map, *ctl_map, *loss_map;
@@ -55,7 +55,7 @@ static int persisting; /* "persist on": new sensors are pinned as they load */
 static void pin_policy_links(int *pinned);
 
 /* Every attached tracepoint/security link, so "persist on" can pin them and outlive this process. */
-#define PIN_DIR "/sys/fs/bpf/cassandra"
+#define PIN_DIR "/sys/fs/bpf/stasis"
 static struct { struct bpf_link *link; const char *name; } links[128];
 static int nlinks;
 
@@ -92,6 +92,19 @@ static void keep_link(struct bpf_link *link, const char *name)
 }
 
 static void on_signal(int sig) { (void)sig; stop = 1; }
+
+/* Debian refuses perf_event_open() without CAP_SYS_ADMIN at this setting, which is how probes attach. */
+static const char *paranoid_hint(int err)
+{
+	int level = 0;
+	FILE *f = err == EACCES ? fopen("/proc/sys/kernel/perf_event_paranoid", "r") : NULL;
+	if (f) {
+		if (fscanf(f, "%d", &level) != 1)
+			level = 0;
+		fclose(f);
+	}
+	return level > 2 ? " (kernel.perf_event_paranoid is above 2, which blocks CAP_PERFMON: set it to 2)" : "";
+}
 
 static void say(const char *type, const char *fmt, ...);
 
@@ -186,7 +199,7 @@ static const char *ev_name(unsigned t)
 	return t < sizeof(names) / sizeof(names[0]) && names[t] ? names[t] : "unknown";
 }
 
-static void print_hdr(const struct cass_hdr *h)
+static void print_hdr(const struct stasis_hdr *h)
 {
 	printf("{\"ev\":\"%s\",\"ts\":%llu,\"pid\":%u,\"tid\":%u,\"root\":%u,\"hpid\":%u,\"uid\":%u,\"cgroup\":%llu,\"comm\":",
 	       ev_name(h->type), (unsigned long long)h->ts_ns, h->pid, h->tid, h->root, h->hpid, h->uid,
@@ -200,7 +213,7 @@ static void print_hdr(const struct cass_hdr *h)
 		printf(",\"failed\":%u", h->port);
 }
 
-static void print_addr(const struct cass_hdr *h)
+static void print_addr(const struct stasis_hdr *h)
 {
 	char buf[INET6_ADDRSTRLEN] = "";
 	if (h->family == 2)
@@ -291,7 +304,7 @@ static void print_policy_event(const void *data, size_t size)
 static int on_event(void *ctx, void *data, size_t size)
 {
 	(void)ctx;
-	const struct cass_hdr *h = data;
+	const struct stasis_hdr *h = data;
 	if (size < sizeof(*h))
 		return 0;
 	print_hdr(h);
@@ -301,8 +314,8 @@ static int on_event(void *ctx, void *data, size_t size)
 		return 0;
 	}
 
-	if (h->type == EV_EXEC && size >= sizeof(struct cass_exec_event)) {
-		const struct cass_exec_event *e = data;
+	if (h->type == EV_EXEC && size >= sizeof(struct stasis_exec_event)) {
+		const struct stasis_exec_event *e = data;
 		printf(",\"file\":");
 		json_str(stdout, e->s1, sizeof(e->s1));
 		printf(",\"argv\":[");
@@ -315,8 +328,8 @@ static int on_event(void *ctx, void *data, size_t size)
 			i += strnlen(e->argv + i, used - i) + 1;
 		}
 		putchar(']');
-	} else if (size >= sizeof(struct cass_event)) {
-		const struct cass_event *e = data;
+	} else if (size >= sizeof(struct stasis_event)) {
+		const struct stasis_event *e = data;
 		switch (h->type) {
 		case EV_CONNECT:
 		case EV_BIND:
@@ -406,7 +419,7 @@ static void emit_loss(void)
 	__u32 key, next;
 	int have = bpf_map__get_next_key(loss_map, NULL, &key, sizeof(key)) == 0;
 	while (have) {
-		struct cass_loss l;
+		struct stasis_loss l;
 		if (!bpf_map__lookup_elem(loss_map, &key, sizeof(key), &l, sizeof(l), 0) && (l.ringfull || l.limited))
 			printf("{\"type\":\"loss\",\"root\":%u,\"ringfull\":%llu,\"limited\":%llu}\n", key,
 			       (unsigned long long)l.ringfull, (unsigned long long)l.limited);
@@ -665,14 +678,14 @@ static void attach_default_tls(void)
 /* Key of the hard object's deny_paths LPM trie: a prefix length in bits, then the path bytes. */
 struct deny_key {
 	__u32 prefixlen;
-	char path[CASS_PATH_LEN];
+	char path[STASIS_PATH_LEN];
 };
 
 /* rule 0 removes the prefix. A prefix is matched bytewise, so directories should end in '/'. */
 static int set_deny(const char *prefix, __u32 rule)
 {
 	size_t n = strlen(prefix);
-	if (!n || n >= CASS_PATH_LEN || prefix[0] != '/')
+	if (!n || n >= STASIS_PATH_LEN || prefix[0] != '/')
 		return -EINVAL;
 	struct deny_key k = { .prefixlen = (__u32)n * 8 };
 	memcpy(k.path, prefix, n);
@@ -688,7 +701,7 @@ static int set_deny(const char *prefix, __u32 rule)
  */
 static int set_fs_rule(const char *path, __u32 rule)
 {
-	char buf[CASS_PATH_LEN];
+	char buf[STASIS_PATH_LEN];
 	size_t n = strlen(path);
 	if (!n || n >= sizeof(buf) || path[0] != '/')
 		return -EINVAL;
@@ -697,9 +710,9 @@ static int set_fs_rule(const char *path, __u32 rule)
 		buf[--n] = 0;
 	char *slash = strrchr(buf, '/');
 	const char *name = slash + 1;
-	if (!*name || strlen(name) >= CASS_NAME_LEN)
+	if (!*name || strlen(name) >= STASIS_NAME_LEN)
 		return -ENAMETOOLONG;
-	struct cass_fs_key k = {0};
+	struct stasis_fs_key k = {0};
 	strcpy(k.name, name);
 	*slash = 0;
 	struct stat st;
@@ -713,7 +726,7 @@ static int set_fs_rule(const char *path, __u32 rule)
 }
 
 /* "<addr>[/len]" into the trie key; IPv4 is stored mapped into IPv6, as the kernel side looks it up. */
-static int parse_cidr(const char *text, struct cass_net_key *k)
+static int parse_cidr(const char *text, struct stasis_net_key *k)
 {
 	char buf[INET6_ADDRSTRLEN + 8];
 	if (strlen(text) >= sizeof(buf))
@@ -745,7 +758,7 @@ static int parse_cidr(const char *text, struct cass_net_key *k)
 
 static void net_command(const char *args)
 {
-	struct cass_net_key k;
+	struct stasis_net_key k;
 	if (!net_map) {
 		say("error", "net: the hard kernel layer is not loaded");
 	} else if (!strcmp(args, "default deny") || !strcmp(args, "default allow")) {
@@ -783,7 +796,7 @@ static int npolicies;
 static char policy_obj_path[4096];
 static void *policy_obj_buf; /* read at startup: the helper cannot open files after it drops its capabilities */
 static size_t policy_obj_len;
-static struct cass_cfg g_cfg;
+static struct stasis_cfg g_cfg;
 static char last_libbpf[512];
 static int last_libbpf_sticky;
 static struct btf *vmlinux_btf;
@@ -892,7 +905,7 @@ static void hook_command(char *args)
 	}
 	id = hk.hook_id;
 	if (!policy_obj_buf || !hard_attached) {
-		hook_result(policy, func, id, -1, "policies need the hard kernel layer (BTF) and cassandra-policy.bpf.o");
+		hook_result(policy, func, id, -1, "policies need the hard kernel layer (BTF) and stasis-policy.bpf.o");
 		return;
 	}
 	p = find_policy(policy, 1);
@@ -983,8 +996,8 @@ static void hook_command(char *args)
 			link = bpf_program__attach_kprobe(prog, !strcmp(name, "pol_kretprobe"), func);
 		rc = libbpf_get_error(link);
 		if (rc) {
-			snprintf(err, sizeof(err), "cannot attach to %s: %s%s%s", func, strerror(-rc),
-				 last_libbpf[0] ? ": " : "", last_libbpf);
+			snprintf(err, sizeof(err), "cannot attach to %s: %s%s%s%s", func, strerror(-rc),
+				 paranoid_hint(-rc), last_libbpf[0] ? ": " : "", last_libbpf);
 			goto fail;
 		}
 		if (inst.nlink < 2)
@@ -1156,11 +1169,11 @@ static void layout_command(void)
 
 /*
  * The hard object (hooks on kernel security functions) is optional: it needs BTF and kernel
- * support, so a failure here is a warning and CASSANDRA keeps the tracepoint probes, which are
+ * support, so a failure here is a warning and Stasis keeps the tracepoint probes, which are
  * portable. On success the open/connect tracepoint probes are told to stand down (CTL_HARD) so
  * each call is reported once, with the kernel-resolved arguments.
  */
-static int load_hard_object(const char *path, struct bpf_object *main_obj, const struct cass_cfg *cfg,
+static int load_hard_object(const char *path, struct bpf_object *main_obj, const struct stasis_cfg *cfg,
 			    int path_hooks)
 {
 	static const char *const shared[] = { "rb", "tracked", "gtracked", "cgroups", "stats", "ctl", "pending_open", "agent_loss", "agent_rate" };
@@ -1226,7 +1239,7 @@ static int load_hard_object(const char *path, struct bpf_object *main_obj, const
 }
 
 /* Kernels without CONFIG_SECURITY_PATH have no delete/rename hooks: keep the rest of the layer. */
-static int load_hard(const char *path, struct bpf_object *main_obj, const struct cass_cfg *cfg)
+static int load_hard(const char *path, struct bpf_object *main_obj, const struct stasis_cfg *cfg)
 {
 	int n = load_hard_object(path, main_obj, cfg, 1);
 	if (!n) {
@@ -1353,7 +1366,7 @@ static int field_offset(const char *event_dir, const char *field)
 	return off;
 }
 
-static int check_layout(struct cass_cfg *cfg)
+static int check_layout(struct stasis_cfg *cfg)
 {
 	int child = field_offset("sched/sched_process_fork", "child_pid");
 	if (child < 0) {
@@ -1413,31 +1426,31 @@ static int libbpf_print(enum libbpf_print_level level, const char *fmt, va_list 
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: cassandra-ebpf [--obj FILE (development only)] [--pid N]... [--cgroup PATH=ROOT_PID]... [--check] [--no-hard] [--rate N] [--node N]\n");
+	fprintf(stderr, "usage: stasis-ebpf [--obj FILE (development only)] [--pid N]... [--cgroup PATH=ROOT_PID]... [--check] [--no-hard] [--rate N] [--node N]\n");
 }
 
 int main(int argc, char **argv)
 {
 	/* The probe object is looked up beside this binary, so a sudoers rule for the binary alone
 	 * (no arguments) cannot be turned into "load any BPF program". --obj exists for development. */
-	char default_obj[4096] = "cassandra.bpf.o";
+	char default_obj[4096] = "stasis.bpf.o";
 	ssize_t exe_len = readlink("/proc/self/exe", default_obj, sizeof(default_obj) - 32);
 	if (exe_len > 0) {
 		default_obj[exe_len] = 0;
 		char *slash = strrchr(default_obj, '/');
-		strcpy(slash ? slash + 1 : default_obj, "cassandra.bpf.o");
+		strcpy(slash ? slash + 1 : default_obj, "stasis.bpf.o");
 	}
 	char hard_obj[4096];
 	snprintf(hard_obj, sizeof(hard_obj), "%s", default_obj);
 	{
 		char *slash = strrchr(hard_obj, '/');
-		strcpy(slash ? slash + 1 : hard_obj, "cassandra-hard.bpf.o");
+		strcpy(slash ? slash + 1 : hard_obj, "stasis-hard.bpf.o");
 	}
 	{
 		char *slash;
 		snprintf(policy_obj_path, sizeof(policy_obj_path), "%s", default_obj);
 		slash = strrchr(policy_obj_path, '/');
-		strcpy(slash ? slash + 1 : policy_obj_path, "cassandra-policy.bpf.o");
+		strcpy(slash ? slash + 1 : policy_obj_path, "stasis-policy.bpf.o");
 		FILE *pf = fopen(policy_obj_path, "rb");
 		if (pf) {
 			struct stat pst;
@@ -1500,7 +1513,7 @@ int main(int argc, char **argv)
 	struct rlimit rl = { RLIM_INFINITY, RLIM_INFINITY };
 	setrlimit(RLIMIT_MEMLOCK, &rl); /* needed on kernels < 5.11; harmless otherwise */
 
-	struct cass_cfg cfg = {0};
+	struct stasis_cfg cfg = {0};
 	struct stat ns;
 	if (stat("/proc/self/ns/pid", &ns)) {
 		say("error", "cannot stat /proc/self/ns/pid: %s", strerror(errno));
@@ -1562,8 +1575,9 @@ int main(int argc, char **argv)
 			keep_link(link, bpf_program__name(prog));
 		if (!link) {
 			if (is_essential(bpf_program__name(prog))) {
-				say("error", "cannot attach essential probe %s: %s", bpf_program__name(prog),
-				    strerror(errno));
+				int err = errno;
+				say("error", "cannot attach essential probe %s: %s%s", bpf_program__name(prog),
+				    strerror(err), paranoid_hint(err));
 				return 3;
 			}
 			/* kexec only exists on kernels built with it: its absence is normal, not a warning */

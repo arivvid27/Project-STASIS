@@ -8,7 +8,7 @@ features the license grants.
 Open mode: a copy with no license, or whose license does not check out, still runs, with every
 feature and no agent cap, so a fresh clone or release works at once. A valid license is still read
 and honoured (its caps, its feature list, its expiry shown in the dashboard). Set
-``CASSANDRA_REQUIRE_LICENSE=1`` to restore the strict gate for a deployment that must have one. The
+``STASIS_REQUIRE_LICENSE=1`` to restore the strict gate for a deployment that must have one. The
 legal terms in ``LICENSE`` apply either way; open mode is not a grant of anything beyond them.
 
 An offline check inside readable Python can be edited out by a determined developer; what it
@@ -34,21 +34,22 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from . import license_pubkey
 
-PRODUCT = "cassandra"
+PRODUCT = "stasis"
+LEGACY_PRODUCT = "cassandra"  # licenses signed before 0.3.0 carry the old name and stay valid
 SCHEMA = 1
 FEATURES = ("tui", "ebpf", "vault_encryption")
 CLOCK_SKEW_S = 300
 STATE_WRITE_EVERY_S = 60
-DEFAULT_LICENSE_PATH = Path.home() / ".config" / "cassandra" / "license.json"
+DEFAULT_LICENSE_PATH = Path.home() / ".config" / "stasis" / "license.json"
 
-REQUIRE_ENV = "CASSANDRA_REQUIRE_LICENSE"
+REQUIRE_ENV = "STASIS_REQUIRE_LICENSE"
 
 # The license an unlicensed copy runs under: everything on, no cap, never expires.
 OPEN_LICENSE = None  # defined below, after License
 
 
 def license_required() -> bool:
-    """True when the strict gate is on (``CASSANDRA_REQUIRE_LICENSE=1``): no valid license, no guard."""
+    """True when the strict gate is on (``STASIS_REQUIRE_LICENSE=1``): no valid license, no guard."""
     return os.environ.get(REQUIRE_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 
@@ -111,6 +112,7 @@ def machine_hash(root: Path = Path("/")) -> str | None:
         except OSError:
             continue
         if raw:
+            # Keeps the pre-0.3.0 name on purpose: changing it would invalidate existing data.
             return hashlib.sha256(f"cassandra-license-v1:{raw}".encode()).hexdigest()
     return None
 
@@ -129,8 +131,8 @@ def _end_of_day(d: date) -> float:
 
 
 def _parse_license(payload: dict) -> License:
-    if payload.get("v") != SCHEMA or payload.get("product") != PRODUCT:
-        raise ValueError("not a CASSANDRA license (wrong schema or product)")
+    if payload.get("v") != SCHEMA or payload.get("product") not in (PRODUCT, LEGACY_PRODUCT):
+        raise ValueError("not a Stasis license (wrong schema or product)")
     kind = payload.get("type")
     if kind not in ("commercial", "trial"):
         raise ValueError("unknown license type")
@@ -175,14 +177,15 @@ def verify_signature(doc: dict, public_key_hex: str) -> bool:
 
 def _state_paths(lic_id: str) -> list[Path]:
     """Two copies of the trial record; the earliest first-run time across them wins."""
-    override = os.environ.get("CASSANDRA_STATE_DIR")
+    override = os.environ.get("STASIS_STATE_DIR")
     if override:
         return [Path(override) / f"trial-{lic_id}.json", Path(override) / "second" / f".t-{lic_id}"]
     state_home = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
-    return [state_home / "cassandra" / f"trial-{lic_id}.json", Path.home() / ".cassandra" / f".t-{lic_id}"]
+    return [state_home / "stasis" / f"trial-{lic_id}.json", Path.home() / ".stasis" / f".t-{lic_id}"]
 
 
 def _state_key(lic: License, machine: str | None) -> bytes:
+    # Keeps the pre-0.3.0 name on purpose: changing it would invalidate existing data.
     return hashlib.sha256(f"cassandra-trial-v1|{machine or 'any'}|{lic.id}".encode()).digest()
 
 
@@ -308,7 +311,7 @@ _last: Status | None = None
 
 
 def find_license_path(explicit: Path | str | None = None) -> Path | None:
-    for candidate in (explicit, os.environ.get("CASSANDRA_LICENSE"), DEFAULT_LICENSE_PATH):
+    for candidate in (explicit, os.environ.get("STASIS_LICENSE"), DEFAULT_LICENSE_PATH):
         if candidate and Path(candidate).is_file():
             return Path(candidate)
     return None
@@ -350,7 +353,7 @@ def require(feature: str | None = None) -> License:
     """Return the active license or raise ``LicenseError``; ``feature`` must also be granted."""
     status = current()
     if not status.valid or status.license is None:
-        raise LicenseError(f"CASSANDRA is not licensed: {status.reason}")
+        raise LicenseError(f"Stasis is not licensed: {status.reason}")
     if feature and feature not in status.license.features:
         raise LicenseError(f"your license does not include the {feature!r} feature")
     return status.license

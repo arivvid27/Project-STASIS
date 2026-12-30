@@ -93,28 +93,28 @@ def test_plain_http_to_a_remote_host_is_refused():
 def test_settings_select_the_backend(monkeypatch, tmp_path):
     key = tmp_path / "key"
     key.write_text("sk-from-file\n")
-    for k, v in {"CASSANDRA_AUDIT_BACKEND": "openai", "CASSANDRA_AUDIT_URL": "https://api.example.com/v1",
-                 "CASSANDRA_AUDIT_MODEL": "gpt-x", "CASSANDRA_AUDIT_API_KEY_FILE": str(key)}.items():
+    for k, v in {"STASIS_AUDIT_BACKEND": "openai", "STASIS_AUDIT_URL": "https://api.example.com/v1",
+                 "STASIS_AUDIT_MODEL": "gpt-x", "STASIS_AUDIT_API_KEY_FILE": str(key)}.items():
         monkeypatch.setenv(k, v)
     settings = Settings.from_env()
     engine = make_auditor(settings)
     assert isinstance(engine, OpenAIAuditEngine) and engine.model == "gpt-x" and engine._api_key == "sk-from-file"
     assert "sk-from-file" not in repr(settings)  # never in logs or tracebacks
-    monkeypatch.setenv("CASSANDRA_AUDIT_BACKEND", "ollama")
+    monkeypatch.setenv("STASIS_AUDIT_BACKEND", "ollama")
     assert type(make_auditor(Settings.from_env())) is AuditEngine
-    monkeypatch.setenv("CASSANDRA_AUDIT_BACKEND", "bedrock")
+    monkeypatch.setenv("STASIS_AUDIT_BACKEND", "bedrock")
     with pytest.raises(ValueError):
         Settings.from_env()
-    monkeypatch.setenv("CASSANDRA_AUDIT_BACKEND", "openai")
-    monkeypatch.delenv("CASSANDRA_AUDIT_URL")
+    monkeypatch.setenv("STASIS_AUDIT_BACKEND", "openai")
+    monkeypatch.delenv("STASIS_AUDIT_URL")
     with pytest.raises(ValueError, match="AUDIT_URL"):
         Settings.from_env()
 
 
 def test_the_cli_reports_a_bad_audit_setup(monkeypatch, tmp_path, capsys):
-    monkeypatch.setenv("CASSANDRA_AUDIT_BACKEND", "openai")
-    monkeypatch.setenv("CASSANDRA_AUDIT_URL", "http://remote.example.com/v1")
-    monkeypatch.setenv("CASSANDRA_VAULT_DIR", str(tmp_path / "v"))
+    monkeypatch.setenv("STASIS_AUDIT_BACKEND", "openai")
+    monkeypatch.setenv("STASIS_AUDIT_URL", "http://remote.example.com/v1")
+    monkeypatch.setenv("STASIS_VAULT_DIR", str(tmp_path / "v"))
     log = tmp_path / "a.log"; log.write_text("")
     assert main.main(["--pid", "1", "--telemetry", str(log), "--scorer", "heuristic"]) == 2
     assert "cannot set up System 2" in capsys.readouterr().err

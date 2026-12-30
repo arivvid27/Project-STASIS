@@ -1,6 +1,6 @@
 # Forensics and the quarantine vault
 
-When System 2 does not clear an agent, CASSANDRA preserves the evidence in an **incident bundle** under the vault directory (`quarantine_vault/` by default, or `CASSANDRA_VAULT_DIR`).
+When System 2 does not clear an agent, Stasis preserves the evidence in an **incident bundle** under the vault directory (`quarantine_vault/` by default, or `STASIS_VAULT_DIR`).
 
 ## Incident ID
 
@@ -54,7 +54,7 @@ With kernel telemetry (`--ebpf`) the bundle also carries `kernel_events`: the **
 }
 ```
 
-The root process comes first, followed by every descendant. It is captured **after** the freeze, so it shows the agent as it was held, including any sockets it had open at that moment. Any field CASSANDRA could not read (the process exited, or the user lacks permission) is `null`; the rest of the snapshot is still written.
+The root process comes first, followed by every descendant. It is captured **after** the freeze, so it shows the agent as it was held, including any sockets it had open at that moment. Any field Stasis could not read (the process exited, or the user lacks permission) is `null`; the rest of the snapshot is still written.
 
 ### `audit.md`
 
@@ -108,7 +108,7 @@ Be precise when describing these bundles to others. They are **tamper-evident ag
 | Bit rot or a partial copy | Retargeting a symlink inside the mirror: symlinks are not hashed |
 | Overwriting an incident with a new one | The owner re-enabling write permission with `chmod`: files are read-only, but the directories stay writable by the owner |
 
-For evidentiary use, harden the vault outside CASSANDRA:
+For evidentiary use, harden the vault outside Stasis:
 
 - Write the vault to append-only or WORM storage, or set the immutable attribute (`chattr +i`) after sealing.
 - Record each `MANIFEST.sha256` digest somewhere the agent and its operator cannot rewrite (a remote log, a signed timestamp).
@@ -116,7 +116,7 @@ For evidentiary use, harden the vault outside CASSANDRA:
 
 ## Releasing a quarantined agent
 
-CASSANDRA does not resume an agent once it is quarantined. After reviewing the bundle:
+Stasis does not resume an agent once it is quarantined. After reviewing the bundle:
 
 ```bash
 kill -CONT <pid>      # release, if you decide it was safe

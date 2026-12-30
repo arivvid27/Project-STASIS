@@ -1,6 +1,6 @@
-"""Use Tetragon or Falco as the kernel sensor instead of CASSANDRA's own eBPF helper.
+"""Use Tetragon or Falco as the kernel sensor instead of Stasis's own eBPF helper.
 
-Teams that already run one of them in Kubernetes keep their sensor and add CASSANDRA's intent
+Teams that already run one of them in Kubernetes keep their sensor and add Stasis's intent
 scoring, freezing and sealed vault on top: ``--source tetragon`` / ``--source falco``.
 
 Each source is a stream of JSON lines, which this module translates into the same event
@@ -14,7 +14,7 @@ the swarm graph, the policy compiler, the vault) is unchanged.
   (and ``%proc.cmdline`` / ``%fd.name`` for context) in your outputs, or events cannot be tied to
   a guarded agent and are counted as ``filtered``.
 
-Neither sensor is run with privileges by CASSANDRA; it only reads their output.
+Neither sensor is run with privileges by Stasis; it only reads their output.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ import psutil
 from core import license as license_mod
 from telemetry.ebpf import AF_INET, AF_INET6, EbpfCollector, EbpfError, _Agent
 
-log = logging.getLogger("cassandra")
+log = logging.getLogger("stasis")
 
 SOURCES = ("ebpf", "tetragon", "falco")
 DEFAULT_COMMANDS = {"tetragon": ["tetra", "getevents", "-o", "json"]}
@@ -148,7 +148,7 @@ def translate_tetragon(obj: dict) -> dict | None:
         body = obj["process_exit"]
         return {"ev": "exit", **_tetragon_process(body.get("process", {})),
                 "ppid": int(body.get("parent", {}).get("pid") or 0)}
-    for key in ("process_kprobe", "process_tracepoint", "process_uprobe"):
+    for key in ("process_kprobe", "process_tracepoint", "process_uprobe", "process_lsm"):
         if key in obj:
             return _tetragon_probe(obj[key])
     return None
@@ -354,7 +354,7 @@ class ExternalCollector(EbpfCollector):
 
 
 class CompanionCollector(EbpfCollector):
-    """Cassandra's own helper (hard layer, process family, deny rules) plus Tetragon's event stream.
+    """Stasis's own helper (hard layer, process family, deny rules) plus Tetragon's event stream.
 
     The helper stays the source of truth for who is an agent and for everything the guard enforces.
     Tetragon adds what its policies observe. Its exec, exit and fork events are dropped (the helper

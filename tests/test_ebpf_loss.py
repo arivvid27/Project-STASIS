@@ -1,4 +1,4 @@
-"""Per-agent loss accounting and fair-share rate limiting (ebpf/cassandra_loss.h).
+"""Per-agent loss accounting and fair-share rate limiting (ebpf/stasis_loss.h).
 
 The unprivileged tests cover the collector's parsing and the CLI; the privileged ones load the real
 objects (root needed, skipped otherwise) and check the properties that matter: a flood is limited,

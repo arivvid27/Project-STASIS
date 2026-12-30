@@ -14,7 +14,7 @@ Guarding units:
   process in it, and the cgroup directory is handed to the kernel helper so every process in the
   container is attributed to that one agent, even ones that daemonised.
 
-CASSANDRA never guards itself: its own process, its ancestors, its descendants (the helper, sudo)
+Stasis never guards itself: its own process, its ancestors, its descendants (the helper, sudo)
 and kernel threads are always skipped.
 """
 
@@ -29,7 +29,7 @@ from typing import Callable, Iterable
 
 import psutil
 
-log = logging.getLogger("cassandra.discovery")
+log = logging.getLogger("stasis.discovery")
 
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 

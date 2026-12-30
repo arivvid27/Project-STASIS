@@ -62,8 +62,8 @@ class Confirm(ModalScreen[bool]):
         self.dismiss(value)
 
 
-class CassandraApp(App[None]):
-    TITLE = "PROJECT CASSANDRA"
+class StasisApp(App[None]):
+    TITLE = "STASIS"
     CSS = """
     #status { height: 3; layout: horizontal; padding: 0 1; }
     #status Static { width: auto; margin-right: 2; border: round $primary; padding: 0 1; }
@@ -352,7 +352,7 @@ class CassandraApp(App[None]):
         if not status.valid and not self._license_alerted:
             self._license_alerted = True
             self.notify(
-                f"LICENSE INVALID: {status.reason}. Guarding continues for this run; CASSANDRA will not start again.",
+                f"LICENSE INVALID: {status.reason}. Guarding continues for this run; Stasis will not start again.",
                 severity="error",
                 timeout=30,
             )

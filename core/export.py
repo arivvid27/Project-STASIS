@@ -1,17 +1,17 @@
-"""Event export: where CASSANDRA tells the outside world what it saw and did.
+"""Event export: where Stasis tells the outside world what it saw and did.
 
 Like Falco and Tetragon, the daemon emits one JSON object per event to any number of sinks at once:
 
-    stdout                       JSON lines on stdout (containers, ``journalctl -u cassandra``)
-    file=/var/log/cassandra/events.jsonl      appended; reopened on SIGHUP and when the file is rotated
+    stdout                       JSON lines on stdout (containers, ``journalctl -u stasisd``)
+    file=/var/log/stasis/events.jsonl      appended; reopened on SIGHUP and when the file is rotated
     syslog[=/dev/log | udp://host:514 | tcp://host:514]   RFC 5424 messages carrying the JSON
-    webhook=https://siem.example/hook         POST, retried; ``CASSANDRA_EXPORT_WEBHOOK_TOKEN`` adds
+    webhook=https://siem.example/hook         POST, retried; ``STASIS_EXPORT_WEBHOOK_TOKEN`` adds
                                              ``Authorization: Bearer`` and ``..._SECRET`` an HMAC header
     metrics=127.0.0.1:9464       Prometheus text format on /metrics, plus /healthz (a scrape target,
                                  not related to the Prometheus *auditor model*)
 
 Export never blocks guarding: events go through a bounded queue to a worker thread, and when a
-sink is slow or down the oldest events are dropped and counted (``cassandra_export_dropped_total``)
+sink is slow or down the oldest events are dropped and counted (``stasis_export_dropped_total``)
 rather than stalling a freeze. Event contents are the structured facts (pids, scores, verdicts,
 incident paths), never raw agent telemetry or kernel arguments, so secrets in agent logs are not
 forwarded.
@@ -34,11 +34,11 @@ from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-log = logging.getLogger("cassandra.export")
+log = logging.getLogger("stasis.export")
 
 SCHEMA = 1
 QUEUE_MAX = 10_000
-HOSTNAME = os.environ.get("CASSANDRA_NODE_NAME") or socket.gethostname()  # in Kubernetes: the node, not the pod
+HOSTNAME = os.environ.get("STASIS_NODE_NAME") or socket.gethostname()  # in Kubernetes: the node, not the pod
 
 # event kinds (the "event" field); documented in docs/deployment.md
 KINDS = (
@@ -58,7 +58,7 @@ class ExportError(ValueError):
 def healthcheck(target: str | None = None, timeout: float = 3.0) -> bool:
     """GET /healthz on the metrics endpoint (for Docker HEALTHCHECK and Kubernetes exec probes)."""
     if not target:
-        for spec in split_specs(os.environ.get("CASSANDRA_EXPORT", "")):
+        for spec in split_specs(os.environ.get("STASIS_EXPORT", "")):
             if spec.startswith("metrics="):
                 target = spec.partition("=")[2]
         target = target or "127.0.0.1:9464"
@@ -174,7 +174,7 @@ class SyslogSink(Sink):
         sev = SEVERITY.get(event.get("event", ""), 6)
         ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(event.get("time", time.time())))
         body = json.dumps(event, separators=(",", ":"), default=str)
-        msg = f"<{self.FACILITY * 8 + sev}>1 {ts} {event.get('host', HOSTNAME)} cassandra {os.getpid()} {event.get('event')} - {body}"
+        msg = f"<{self.FACILITY * 8 + sev}>1 {ts} {event.get('host', HOSTNAME)} stasis {os.getpid()} {event.get('event')} - {body}"
         data = msg.encode()
         if self._sock is None:
             self._connect()
@@ -205,11 +205,11 @@ class WebhookSink(Sink):
 
     def write(self, event: dict) -> None:
         body = json.dumps(event, separators=(",", ":"), default=str).encode()
-        headers = {"Content-Type": "application/json", "User-Agent": "cassandra-export/1"}
+        headers = {"Content-Type": "application/json", "User-Agent": "stasis-export/1"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         if self.secret:
-            headers["X-Cassandra-Signature"] = "sha256=" + hmac.new(self.secret.encode(), body, hashlib.sha256).hexdigest()
+            headers["X-Stasis-Signature"] = "sha256=" + hmac.new(self.secret.encode(), body, hashlib.sha256).hexdigest()
         last: Exception | None = None
         for attempt in range(self.ATTEMPTS):
             try:
@@ -242,18 +242,18 @@ class Metrics:
     def render(self) -> str:
         with self._lock:
             lines = [
-                "# HELP cassandra_events_total Events emitted, by kind.",
-                "# TYPE cassandra_events_total counter",
-                *(f'cassandra_events_total{{event="{k}"}} {v}' for k, v in sorted(self.events.items())),
-                "# HELP cassandra_export_dropped_total Events dropped because an export queue was full.",
-                "# TYPE cassandra_export_dropped_total counter",
-                f"cassandra_export_dropped_total {self.dropped}",
-                "# HELP cassandra_export_errors_total Failed deliveries, by sink.",
-                "# TYPE cassandra_export_errors_total counter",
-                *(f'cassandra_export_errors_total{{sink="{k}"}} {v}' for k, v in sorted(self.sink_errors.items())),
-                "# HELP cassandra_uptime_seconds Seconds since the daemon started.",
-                "# TYPE cassandra_uptime_seconds gauge",
-                f"cassandra_uptime_seconds {time.time() - self.started:.0f}",
+                "# HELP stasis_events_total Events emitted, by kind.",
+                "# TYPE stasis_events_total counter",
+                *(f'stasis_events_total{{event="{k}"}} {v}' for k, v in sorted(self.events.items())),
+                "# HELP stasis_export_dropped_total Events dropped because an export queue was full.",
+                "# TYPE stasis_export_dropped_total counter",
+                f"stasis_export_dropped_total {self.dropped}",
+                "# HELP stasis_export_errors_total Failed deliveries, by sink.",
+                "# TYPE stasis_export_errors_total counter",
+                *(f'stasis_export_errors_total{{sink="{k}"}} {v}' for k, v in sorted(self.sink_errors.items())),
+                "# HELP stasis_uptime_seconds Seconds since the daemon started.",
+                "# TYPE stasis_uptime_seconds gauge",
+                f"stasis_uptime_seconds {time.time() - self.started:.0f}",
             ]
             for name, value in sorted(self.gauges.items()):
                 lines += [f"# TYPE {name} gauge", f"{name} {value}"]
@@ -307,12 +307,12 @@ def parse_spec(spec: str, env: dict | None = None) -> Sink | str:
         return StdoutSink()
     if kind == "file":
         if not target:
-            raise ExportError("file export needs a path: file=/var/log/cassandra/events.jsonl")
+            raise ExportError("file export needs a path: file=/var/log/stasis/events.jsonl")
         return FileSink(target)
     if kind == "syslog":
         return SyslogSink(target or "/dev/log")
     if kind == "webhook":
-        return WebhookSink(target, env.get("CASSANDRA_EXPORT_WEBHOOK_TOKEN"), env.get("CASSANDRA_EXPORT_WEBHOOK_SECRET"))
+        return WebhookSink(target, env.get("STASIS_EXPORT_WEBHOOK_TOKEN"), env.get("STASIS_EXPORT_WEBHOOK_SECRET"))
     if kind == "metrics":
         return "metrics=" + (target or "127.0.0.1:9464")
     raise ExportError(f"unknown export {spec!r} (stdout, file=PATH, syslog[=TARGET], webhook=URL, metrics=HOST:PORT)")

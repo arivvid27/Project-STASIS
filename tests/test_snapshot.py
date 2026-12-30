@@ -241,7 +241,7 @@ def test_overlay_mount_and_rollback_commands(tmp_path, monkeypatch):
     m = SnapshotManager(tmp_path / "vault", backend="overlay", run=fake_run)
     m.protect(ws)
     mount = calls[0]
-    assert mount[:4] == ["mount", "-t", "overlay", "cassandra-overlay"] and mount[-1] == str(ws.resolve())
+    assert mount[:4] == ["mount", "-t", "overlay", "stasis-overlay"] and mount[-1] == str(ws.resolve())
     assert "lowerdir=" in mount[5] and "upperdir=" in mount[5]
     assert m.hold(1, ws)
     upper = tmp_path / "vault" / ".rollback"
@@ -266,7 +266,7 @@ def _swarm(tmp_path, verdict, manager_):
     import subprocess
     import sys
 
-    from core import CassandraCore, QuarantineVault, SwarmOrchestrator
+    from core import StasisCore, QuarantineVault, SwarmOrchestrator
     from core.audit_engine import AuditEngine, AuditResult
 
     class Hot:
@@ -278,7 +278,7 @@ def _swarm(tmp_path, verdict, manager_):
             return AuditResult(verdict, 5, "x")
 
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-    orch = SwarmOrchestrator(CassandraCore(scorer=Hot()), Judge(), QuarantineVault(tmp_path / "vault"), snapshots=manager_)
+    orch = SwarmOrchestrator(StasisCore(scorer=Hot()), Judge(), QuarantineVault(tmp_path / "vault"), snapshots=manager_)
     orch.register(proc.pid)
     return orch, proc
 

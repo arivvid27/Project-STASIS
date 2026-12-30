@@ -1,4 +1,4 @@
-"""Binary layout of a policy hook, mirroring ``ebpf/cassandra_policy.h``.
+"""Binary layout of a policy hook, mirroring ``ebpf/stasis_policy.h``.
 
 The supervisor compiles a Tetragon TracingPolicy into ``struct pol_hook`` and sends it to the kernel helper
 as hex. The offsets are derived from the field list below with C's natural alignment rules; the helper's

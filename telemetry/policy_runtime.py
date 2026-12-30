@@ -20,7 +20,7 @@ from . import policy_wire as w
 from . import tracing_policy as tp
 from .process_context import ProcessCache
 
-log = logging.getLogger("cassandra.policy")
+log = logging.getLogger("stasis.policy")
 
 ENFORCING = w.ACT_SIGKILL | w.ACT_SIGNAL | w.ACT_OVERRIDE
 MAX_FOLLOW_BITS = 64
@@ -75,7 +75,7 @@ class PolicyManager:
         self._free_bits = list(range(MAX_FOLLOW_BITS))
         self._lock = threading.RLock()
         self._digests: dict[str, str] = {}
-        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cassandra-policy-action")
+        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="stasis-policy-action")
         self._last_action: dict[tuple[int, str], float] = {}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -192,7 +192,7 @@ class PolicyManager:
         """Load everything; with an interval, keep watching the files for changes."""
         self.load_all()
         if interval > 0:
-            self._thread = threading.Thread(target=self._watch, args=(interval,), name="cassandra-policy-reload", daemon=True)
+            self._thread = threading.Thread(target=self._watch, args=(interval,), name="stasis-policy-reload", daemon=True)
             self._thread.start()
 
     def _watch(self, interval: float) -> None:

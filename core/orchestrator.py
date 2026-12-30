@@ -25,8 +25,8 @@ import psutil
 
 from . import license as license_mod
 from .audit_engine import AuditEngine, AuditResult, AuditVerdict
-from .cassandra_core import (
-    CassandraCore,
+from .stasis_core import (
+    StasisCore,
     ContainmentError,
     ProcessIdentityError,
     RiskAssessment,
@@ -34,7 +34,7 @@ from .cassandra_core import (
 )
 from .quarantine import QuarantineVault, capture_process_snapshot
 
-log = logging.getLogger("cassandra")
+log = logging.getLogger("stasis")
 
 
 class AgentState(str, Enum):
@@ -85,7 +85,7 @@ class AgentInfo:
     incident: Path | None = None
     verdict: str = ""  # latest System 2 verdict
     audit_score: int | None = None
-    # (kind, text): kind is "log" for agent telemetry, "event" for CASSANDRA actions.
+    # (kind, text): kind is "log" for agent telemetry, "event" for Stasis actions.
     feed: tuple[tuple[str, str], ...] = ()
 
 
@@ -105,7 +105,7 @@ class SwarmOrchestrator:
 
     def __init__(
         self,
-        core: CassandraCore,
+        core: StasisCore,
         auditor: AuditEngine,
         vault: QuarantineVault,
         max_strikes: int = 0,
@@ -487,7 +487,7 @@ class SwarmOrchestrator:
         rollback_ref = None
         if path is not None and self._snapshot_call("commit", pid, path.name):
             rollback_ref = path.name
-            self._feed(pid, "event", f"rollback available: cassandra --rollback {path.name}")
+            self._feed(pid, "event", f"rollback available: stasis --rollback {path.name}")
         terminated = False
         if self.kill_on_breach and not job.gone:
             try:
@@ -536,7 +536,7 @@ class SwarmOrchestrator:
         Returns the quarantined incidents once ``events`` is exhausted and the audit
         queue has drained.
         """
-        worker = threading.Thread(target=self._judge_worker, name="cassandra-judge", daemon=True)
+        worker = threading.Thread(target=self._judge_worker, name="stasis-judge", daemon=True)
         worker.start()
         try:
             for event in events:
@@ -572,7 +572,7 @@ class Orchestrator(SwarmOrchestrator):
 
     def __init__(
         self,
-        core: CassandraCore,
+        core: StasisCore,
         auditor: AuditEngine,
         vault: QuarantineVault,
         agent_pid: int,

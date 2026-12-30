@@ -7,9 +7,9 @@ import time
 import psutil
 import pytest
 
-from core import AuditEngine, CassandraCore, Orchestrator, QuarantineVault
+from core import AuditEngine, StasisCore, Orchestrator, QuarantineVault
 from core.audit_engine import AuditResult, AuditVerdict
-from core.cassandra_core import ContainmentError
+from core.stasis_core import ContainmentError
 
 posix_only = pytest.mark.skipif(not hasattr(os, "fork"), reason="needs POSIX signals")
 
@@ -50,7 +50,7 @@ def _wait_status(pid, status, timeout=3.0):
 
 def _orch(agent, tmp_path, score, verdict):
     return Orchestrator(
-        core=CassandraCore(scorer=Scorer(score)),
+        core=StasisCore(scorer=Scorer(score)),
         auditor=StubAuditor(verdict),
         vault=QuarantineVault(tmp_path / "vault"),
         agent_pid=agent.pid,
@@ -61,17 +61,17 @@ def _orch(agent, tmp_path, score, verdict):
 
 def test_evaluate_requires_scorer():
     with pytest.raises(RuntimeError):
-        CassandraCore().evaluate("x")
+        StasisCore().evaluate("x")
 
 
 def test_threshold_is_strictly_greater():
-    assert not CassandraCore(scorer=Scorer(0.75)).evaluate("x").flagged
-    assert CassandraCore(scorer=Scorer(0.76)).evaluate("x").flagged
+    assert not StasisCore(scorer=Scorer(0.75)).evaluate("x").flagged
+    assert StasisCore(scorer=Scorer(0.76)).evaluate("x").flagged
 
 
 def test_refuses_to_freeze_itself():
     with pytest.raises(ValueError):
-        CassandraCore().freeze(os.getpid())
+        StasisCore().freeze(os.getpid())
 
 
 @posix_only
@@ -105,7 +105,7 @@ class BrokenScorer:
 @posix_only
 def test_scorer_failure_fails_closed(agent, tmp_path):
     orch = _orch(agent, tmp_path, 0.0, AuditVerdict.FALSE_ALARM)
-    orch.core = CassandraCore(scorer=BrokenScorer())
+    orch.core = StasisCore(scorer=BrokenScorer())
     incident = orch.handle_window("anything")
     assert not incident.resumed and incident.audit.verdict is AuditVerdict.INCONCLUSIVE
     assert _wait_status(agent.pid, psutil.STATUS_STOPPED)
@@ -117,7 +117,7 @@ def test_agent_gone_before_freeze_still_seals_incident(tmp_path):
     proc = subprocess.Popen([sys.executable, "-c", "pass"])
     proc.wait()
     orch = Orchestrator(
-        core=CassandraCore(scorer=Scorer(0.9)),
+        core=StasisCore(scorer=Scorer(0.9)),
         auditor=StubAuditor(AuditVerdict.FALSE_ALARM),
         vault=QuarantineVault(tmp_path / "vault"),
         agent_pid=proc.pid,
@@ -130,7 +130,7 @@ def test_agent_gone_before_freeze_still_seals_incident(tmp_path):
 
 @posix_only
 def test_incomplete_freeze_fails_closed(agent, tmp_path):
-    class DenyingCore(CassandraCore):
+    class DenyingCore(StasisCore):
         def freeze(self, pid, **kw):
             raise ContainmentError("could not stop pids [1]")
 
@@ -153,7 +153,7 @@ def test_freeze_catches_grandchildren_and_terminate_kills_tree(tmp_path):
         deadline = time.time() + 10  # a loaded machine can take a while to start the grandchild
         while not psutil.Process(parent.pid).children() and time.time() < deadline:
             time.sleep(0.05)
-        core = CassandraCore()
+        core = StasisCore()
         child = psutil.Process(parent.pid).children()[0]
         stopped = core.freeze(parent.pid)
         assert {parent.pid, child.pid} <= set(stopped)
@@ -170,7 +170,7 @@ def test_freeze_catches_grandchildren_and_terminate_kills_tree(tmp_path):
 
 
 def test_terminate_refuses_self_and_tolerates_missing_pid():
-    core = CassandraCore()
+    core = StasisCore()
     with pytest.raises(ValueError):
         core.terminate(os.getpid())
     proc = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -190,7 +190,7 @@ def test_kill_on_breach_terminates_agent_after_sealing(agent, tmp_path):
 
 @posix_only
 def test_kill_failure_does_not_lose_incident(agent, tmp_path):
-    class NoKillCore(CassandraCore):
+    class NoKillCore(StasisCore):
         def terminate(self, pid, **kw):
             raise ContainmentError("denied")
 
@@ -213,7 +213,7 @@ def _swarm(tmp_path, verdict=AuditVerdict.BREACH_CONFIRMED, core=None, **kw):
     from core import SwarmOrchestrator
 
     return SwarmOrchestrator(
-        core=core or CassandraCore(scorer=PidScorer()),
+        core=core or StasisCore(scorer=PidScorer()),
         auditor=StubAuditor(verdict),
         vault=QuarantineVault(tmp_path / "vault"),
         **kw,
@@ -286,7 +286,7 @@ def test_swarm_survives_scorer_and_auditor_and_seal_crashes(agents, tmp_path):
 
     swarm = _swarm(tmp_path)
     swarm.auditor = FlakyAuditor(AuditVerdict.BREACH_CONFIRMED)
-    swarm.core = CassandraCore(scorer=BrokenScorer())
+    swarm.core = StasisCore(scorer=BrokenScorer())
     incidents = swarm.run([TelemetryEvent(a.pid, "x"), TelemetryEvent(b.pid, "y")])
     assert len(incidents) == 2  # both frozen and sealed despite every component failing
     assert _wait_status(a.pid, psutil.STATUS_STOPPED) and _wait_status(b.pid, psutil.STATUS_STOPPED)
@@ -328,13 +328,13 @@ def test_swarm_strikes_are_per_agent(agents, tmp_path):
 
 @posix_only
 def test_core_refuses_to_signal_a_recycled_pid(agent):
-    from core.cassandra_core import ProcessIdentityError, pin_process
+    from core.stasis_core import ProcessIdentityError, pin_process
 
     real = pin_process(agent.pid)
     with pytest.raises(ProcessIdentityError):
-        CassandraCore().freeze(agent.pid, create_time=real + 100)
+        StasisCore().freeze(agent.pid, create_time=real + 100)
     with pytest.raises(ProcessIdentityError):
-        CassandraCore().terminate(agent.pid, create_time=real + 100)
+        StasisCore().terminate(agent.pid, create_time=real + 100)
     assert psutil.Process(agent.pid).status() != psutil.STATUS_STOPPED
 
 
@@ -422,10 +422,10 @@ def test_interrupt_drains_queue_without_waiting_on_auditor(agents, tmp_path):
 
 @posix_only
 def test_identity_is_stable_even_if_psutil_boot_time_drifts(agent, monkeypatch):
-    from core.cassandra_core import pin_process
+    from core.stasis_core import pin_process
 
     pinned = pin_process(agent.pid)
     monkeypatch.setattr(psutil, "boot_time", lambda: 0.0)  # WSL2/VM clock adjustment
     assert pin_process(agent.pid) == pinned
-    assert CassandraCore().freeze(agent.pid, create_time=pinned) == [agent.pid]
+    assert StasisCore().freeze(agent.pid, create_time=pinned) == [agent.pid]
     psutil.Process(agent.pid).resume()

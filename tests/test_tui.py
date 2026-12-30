@@ -9,11 +9,11 @@ import pytest
 
 pytest.importorskip("textual")
 
-from core import AuditEngine, CassandraCore, QuarantineVault, SwarmOrchestrator, TelemetryEvent
+from core import AuditEngine, StasisCore, QuarantineVault, SwarmOrchestrator, TelemetryEvent
 from core.audit_engine import AuditResult, AuditVerdict, NullAuditor
 from core.orchestrator import AgentState
 from core.vault_crypto import init_vault, load_public
-from ui.app import CassandraApp
+from ui.app import StasisApp
 
 
 PASS = "correct horse battery staple"
@@ -56,7 +56,7 @@ def _swarm(tmp_path, verdict=AuditVerdict.BREACH_CONFIRMED, auditor=None, encryp
         init_vault(root, PASS)
         public = load_public(root)
     return SwarmOrchestrator(
-        core=CassandraCore(scorer=FlagEvil()),
+        core=StasisCore(scorer=FlagEvil()),
         auditor=auditor or Stub(verdict),
         vault=QuarantineVault(root, key=b"0123456789abcdef-key", public_key=public),
     )
@@ -89,7 +89,7 @@ def test_dashboard_shows_swarm_and_incident(agents, tmp_path):
         swarm.register(p.pid)
 
     async def scenario():
-        app = CassandraApp(swarm, [a.pid, b.pid], refresh_s=0.05, health_s=0.2)
+        app = StasisApp(swarm, [a.pid, b.pid], refresh_s=0.05, health_s=0.2)
         async with app.run_test(size=(140, 40)) as pilot:
             _feed(swarm, [
                 TelemetryEvent(a.pid, "running tests", intent="Refactor the parser module"),
@@ -121,7 +121,7 @@ def test_release_and_freeze_hotkeys_signal_the_real_process(agents, tmp_path):
     swarm.register(a.pid)
 
     async def scenario():
-        app = CassandraApp(swarm, [a.pid], refresh_s=0.05, health_s=5)
+        app = StasisApp(swarm, [a.pid], refresh_s=0.05, health_s=5)
         async with app.run_test(size=(140, 40)) as pilot:
             await pilot.press("f")
             assert await _until(pilot, lambda: psutil.Process(a.pid).status() == psutil.STATUS_STOPPED)
@@ -139,7 +139,7 @@ def test_terminate_needs_confirmation(agents, tmp_path):
     swarm.register(a.pid)
 
     async def scenario():
-        app = CassandraApp(swarm, [a.pid], refresh_s=0.05, health_s=5)
+        app = StasisApp(swarm, [a.pid], refresh_s=0.05, health_s=5)
         async with app.run_test(size=(140, 40)) as pilot:
             await pilot.press("k")
             await pilot.press("n")  # cancel: nothing dies
@@ -233,7 +233,7 @@ def test_inline_feedback_and_inspect_modal(agents, tmp_path):
         swarm.register(p.pid)
 
     async def scenario():
-        app = CassandraApp(swarm, [a.pid, b.pid], refresh_s=0.05, health_s=0.2)
+        app = StasisApp(swarm, [a.pid, b.pid], refresh_s=0.05, health_s=0.2)
         async with app.run_test(size=(140, 50)) as pilot:
             await pilot.press("i")  # nothing sealed yet
             await pilot.pause(0.1)
@@ -276,7 +276,7 @@ def test_inspect_flags_tampered_incident(agents, tmp_path):
     swarm.register(b.pid)
 
     async def scenario():
-        app = CassandraApp(swarm, [b.pid], refresh_s=0.05, health_s=0.2)
+        app = StasisApp(swarm, [b.pid], refresh_s=0.05, health_s=0.2)
         async with app.run_test(size=(140, 50)) as pilot:
             _feed(swarm, [TelemetryEvent(b.pid, "EVIL", intent="x")])
             assert await _until(pilot, lambda: swarm.state_of(b.pid) is AgentState.QUARANTINED)
@@ -318,7 +318,7 @@ def test_encrypted_vault_hides_feedback_until_unlocked(agents, tmp_path):
     swarm.register(b.pid)
 
     async def scenario():
-        app = CassandraApp(swarm, [b.pid], refresh_s=0.05, health_s=0.2)
+        app = StasisApp(swarm, [b.pid], refresh_s=0.05, health_s=0.2)
         async with app.run_test(size=(140, 50)) as pilot:
             await _trip(app, pilot, swarm, b.pid)
             judge = str(app.query_one("#judge").render())
@@ -361,7 +361,7 @@ def test_wrong_passphrase_attempts_are_throttled(agents, tmp_path):
     swarm.register(b.pid)
 
     async def scenario():
-        app = CassandraApp(swarm, [b.pid], refresh_s=0.05, health_s=0.2)
+        app = StasisApp(swarm, [b.pid], refresh_s=0.05, health_s=0.2)
         async with app.run_test(size=(140, 50)) as pilot:
             await _trip(app, pilot, swarm, b.pid)
             await pilot.press("i")
@@ -382,7 +382,7 @@ def test_vault_auto_locks_after_idle_and_closes_decrypted_views(agents, tmp_path
     swarm.register(b.pid)
 
     async def scenario():
-        app = CassandraApp(swarm, [b.pid], refresh_s=0.05, health_s=0.2, vault_idle_s=3.0)
+        app = StasisApp(swarm, [b.pid], refresh_s=0.05, health_s=0.2, vault_idle_s=3.0)
         async with app.run_test(size=(140, 50)) as pilot:
             await _trip(app, pilot, swarm, b.pid)
             await pilot.press("i")
@@ -403,7 +403,7 @@ def test_vault_browser_lists_incidents_and_opens_one(agents, tmp_path):
     swarm.register(b.pid)
 
     async def scenario():
-        app = CassandraApp(swarm, [b.pid], refresh_s=0.05, health_s=0.2)
+        app = StasisApp(swarm, [b.pid], refresh_s=0.05, health_s=0.2)
         async with app.run_test(size=(140, 50)) as pilot:
             await _trip(app, pilot, swarm, b.pid)
             await pilot.press("b")
@@ -427,7 +427,7 @@ def test_browser_on_plaintext_vault_needs_no_passphrase(agents, tmp_path):
     swarm.register(b.pid)
 
     async def scenario():
-        app = CassandraApp(swarm, [b.pid], refresh_s=0.05, health_s=0.2)
+        app = StasisApp(swarm, [b.pid], refresh_s=0.05, health_s=0.2)
         async with app.run_test(size=(140, 50)) as pilot:
             await _trip(app, pilot, swarm, b.pid)
             await pilot.press("b")
@@ -462,7 +462,7 @@ def test_status_bar_shows_kernel_telemetry_health(agents, tmp_path):
             (_StubCollector("ready", {"emitted": 42, "dropped": 0}), ["KERNEL: READY", "42 ev"]),
             (_StubCollector("lost", {"emitted": 5, "dropped": 3}), ["KERNEL: LOST", "3 dropped"]),
         ):
-            app = CassandraApp(swarm, [a.pid], refresh_s=0.05, health_s=0.2, collector=collector)
+            app = StasisApp(swarm, [a.pid], refresh_s=0.05, health_s=0.2, collector=collector)
             async with app.run_test(size=(160, 40)) as pilot:
                 await pilot.pause(0.4)
                 text = str(app.query_one("#st-kernel").render())

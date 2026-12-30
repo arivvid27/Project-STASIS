@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 import main
-from core import SwarmOrchestrator, CassandraCore, QuarantineVault
+from core import SwarmOrchestrator, StasisCore, QuarantineVault
 from core import license as lic
 from core import license_screen
 from core.audit_engine import NullAuditor
@@ -56,7 +56,7 @@ def test_perpetual_license_has_no_expiry(licensed):
 
 
 def test_missing_garbage_and_unkeyed_licenses_are_rejected(licensed, tmp_path, monkeypatch):
-    monkeypatch.delenv("CASSANDRA_LICENSE")
+    monkeypatch.delenv("STASIS_LICENSE")
     assert lic.activate().reason == "no license file found"
     bad = tmp_path / "bad.json"
     bad.write_text("{not json")
@@ -184,7 +184,7 @@ def test_features_and_agent_cap_are_enforced(licensed):
 
 def test_orchestrator_needs_a_license_and_respects_the_agent_cap(licensed, tmp_path, monkeypatch):
     def build():
-        return SwarmOrchestrator(CassandraCore(), NullAuditor(), QuarantineVault(tmp_path / "v"))
+        return SwarmOrchestrator(StasisCore(), NullAuditor(), QuarantineVault(tmp_path / "v"))
 
     licensed(max_agents=1)
     orch = build()
@@ -199,7 +199,7 @@ def test_orchestrator_needs_a_license_and_respects_the_agent_cap(licensed, tmp_p
     finally:
         other.kill()
         other.wait()
-    monkeypatch.delenv("CASSANDRA_LICENSE")
+    monkeypatch.delenv("STASIS_LICENSE")
     lic.reset_for_tests()
     with pytest.raises(lic.LicenseError):
         build()
@@ -219,7 +219,7 @@ def test_license_that_expires_mid_run_stops_new_agents_but_not_existing_ones(lic
     expired = lic.evaluate(text_of(path), now=at(2))
     assert not expired.valid
     # the in-process check follows the clock; an agent registered before expiry stays registered
-    orch = SwarmOrchestrator(CassandraCore(), NullAuditor(), QuarantineVault(tmp_path / "v"))
+    orch = SwarmOrchestrator(StasisCore(), NullAuditor(), QuarantineVault(tmp_path / "v"))
     orch.register(os.getpid())
     assert orch.state_of(os.getpid())
 
@@ -290,7 +290,7 @@ def test_install_public_key_rewrites_the_module(tmp_path, monkeypatch):
 
 
 def test_unlicensed_cli_shows_the_message_and_exits_4(licensed, monkeypatch, tmp_path, capsys):
-    monkeypatch.delenv("CASSANDRA_LICENSE")
+    monkeypatch.delenv("STASIS_LICENSE")
     log = tmp_path / "a.log"
     log.write_text("")
     rc = main.main(["--pid", str(os.getpid()), "--telemetry", str(log), "--scorer", "heuristic", "--no-audit"])
@@ -300,7 +300,7 @@ def test_unlicensed_cli_shows_the_message_and_exits_4(licensed, monkeypatch, tmp
 
 
 def test_evidence_commands_work_without_a_license(licensed, monkeypatch, tmp_path, capsys):
-    monkeypatch.delenv("CASSANDRA_LICENSE")
+    monkeypatch.delenv("STASIS_LICENSE")
     assert main.main(["--verify", str(tmp_path)]) == 2  # reaches its own "no manifest" error, not the lock
     assert "no MANIFEST" in capsys.readouterr().err
     assert main.main(["--verify-chain", str(tmp_path)]) == 2
@@ -387,18 +387,18 @@ def test_dashboard_shows_license_and_announces_expiry(licensed, tmp_path):
     import asyncio
 
     pytest.importorskip("textual")
-    from ui.app import CassandraApp
+    from ui.app import StasisApp
 
     path = licensed(expires=utc_today().isoformat())
-    orch = SwarmOrchestrator(CassandraCore(), NullAuditor(), QuarantineVault(tmp_path / "v"))
+    orch = SwarmOrchestrator(StasisCore(), NullAuditor(), QuarantineVault(tmp_path / "v"))
 
     async def scenario():
-        app = CassandraApp(orch, [], refresh_s=0.05, health_s=0.2)
+        app = StasisApp(orch, [], refresh_s=0.05, health_s=0.2)
         async with app.run_test(size=(160, 30)) as pilot:
             await pilot.pause(0.3)
             assert "LICENSE: COMMERCIAL" in str(app.query_one("#st-lic").render())
             lic.evaluate  # noqa: B018
-            os.environ["CASSANDRA_LICENSE"] = str(path)
+            os.environ["STASIS_LICENSE"] = str(path)
             # move time forward by swapping the evaluator the dashboard calls
             real = lic.evaluate
             lic.evaluate = lambda text, now=None, **kw: real(text, now=at(3), **kw)
@@ -410,3 +410,11 @@ def test_dashboard_shows_license_and_announces_expiry(licensed, tmp_path):
             assert app._license_alerted and app._license.startswith("UNLICENSED")
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("product, accepted", [("stasis", True), ("cassandra", True), ("other", False)])
+def test_licenses_signed_before_the_rename_stay_valid(licensed, monkeypatch, product, accepted):
+    monkeypatch.setattr(lic, "PRODUCT", product)  # what the signing helper writes into the payload
+    path = licensed(install=False)
+    monkeypatch.setattr(lic, "PRODUCT", "stasis")
+    assert lic.evaluate(path.read_text()).valid is accepted

@@ -217,7 +217,7 @@ class OpenAIAuditEngine(AuditEngine):
         if parsed.scheme == "http" and not local and not allow_insecure:
             raise ValueError(
                 "refusing to send forensic telemetry over plain http to a remote host; use https "
-                "(or CASSANDRA_AUDIT_ALLOW_INSECURE=1 on a network you control)"
+                "(or STASIS_AUDIT_ALLOW_INSECURE=1 on a network you control)"
             )
         self._api_key = api_key or None
 
@@ -265,7 +265,7 @@ class OpenAIAuditEngine(AuditEngine):
 
 
 def make_auditor(settings) -> AuditEngine:
-    """The System 2 client the settings ask for (``CASSANDRA_AUDIT_BACKEND``)."""
+    """The System 2 client the settings ask for (``STASIS_AUDIT_BACKEND``)."""
     common = dict(
         timeout_s=settings.audit_timeout_s, breach_score=settings.breach_score,
         keep_alive=settings.audit_keep_alive, num_ctx=settings.audit_num_ctx,

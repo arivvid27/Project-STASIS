@@ -3,7 +3,7 @@ Business Source License 1.1
 Parameters
 
 Licensor:           Videsh Karthik Arivazhagan
-Licensed Work:      Project CASSANDRA (including all core orchestration, 
+Licensed Work:      Stasis, formerly Project CASSANDRA (including all core orchestration, 
                     containment, and forensic telemetry files)
 Change Date:        October 19, 2029
 Change License:     Apache License, Version 2.0
@@ -46,7 +46,7 @@ Additional Use Grant:
                        institution is permitted until its written license has been 
                        issued by the Licensor.
                     5. If any intellectual property, agent alignment data, or safe 
-                       software models developed using Project CASSANDRA are sold, 
+                       software models developed using Stasis are sold, 
                        licensed, or transferred to a commercial entity within 
                        twenty-four (24) months of utilizing this Software, that 
                        use shall retroactively be deemed an Unlicensed Commercial 

@@ -1,7 +1,7 @@
 # Kernel telemetry (eBPF)
 
 System 1 normally scores what an agent chooses to write to its log. An agent that does not log
-`cat ~/.ssh/id_rsa`, or logs something else, is invisible to it. With `--ebpf` CASSANDRA also
+`cat ~/.ssh/id_rsa`, or logs something else, is invisible to it. With `--ebpf` Stasis also
 watches what each guarded agent actually does in the kernel (process starts, file access, network
 connections, privilege changes) and feeds that to Laya next to the agent's own words, so stated
 intent and real behaviour are compared.
@@ -17,13 +17,13 @@ list of files and programs inside the kernel, before the call returns (`--ebpf-e
 sudo apt install clang llvm gcc make libbpf-dev libelf-dev zlib1g-dev
 
 # 2. Build the probes and the helper
-make -C ebpf                        # produces ebpf/build/cassandra-ebpf, cassandra.bpf.o and cassandra-hard.bpf.o
+make -C ebpf                        # produces ebpf/build/stasis-ebpf, stasis.bpf.o and stasis-hard.bpf.o
 
 # 3. Let your user run the helper (see "Privileges"), then:
-uv run cassandra --pid 4242 --telemetry agent.log --intent "Refactor the parser" --ebpf --tui
+uv run stasis --pid 4242 --telemetry agent.log --intent "Refactor the parser" --ebpf --tui
 ```
 
-`--ebpf` fails closed: if the probes cannot load, CASSANDRA refuses to start. `--ebpf-optional`
+`--ebpf` fails closed: if the probes cannot load, Stasis refuses to start. `--ebpf-optional`
 keeps guarding from the log alone (the dashboard shows `KERNEL: LOST`). If the helper dies while
 running, every guarded agent is frozen and sealed as `inconclusive` unless `--ebpf-optional` is set.
 
@@ -32,12 +32,12 @@ running, every guarded agent is frozen and sealed as `inconclusive` unless `--eb
 | `--ebpf` | Watch guarded agents in the kernel. |
 | `--ebpf-optional` | With `--ebpf`: degrade to log-only instead of failing closed. |
 | `--no-hard` (helper flag) | Do not load the hard layer; keep only the tracepoint probes. Pass it through `--ebpf-loader`. |
-| `--ebpf-loader COMMAND` | Run the helper this way (default: `sudo -n ebpf/build/cassandra-ebpf`, or no `sudo` as root). |
+| `--ebpf-loader COMMAND` | Run the helper this way (default: `sudo -n ebpf/build/stasis-ebpf`, or no `sudo` as root). |
 | `--ebpf-enforce` | Hard layer: refuse deny-listed files/programs in the kernel and stop the process. |
 | `--ebpf-deny [open\|exec\|write\|both:]PATH` | Add a resolved-path prefix to the kernel deny list (repeatable). `open` refuses every open, delete, rename and the like; `write` refuses only changes, so the agent can still read the file. |
 | `--ebpf-deny-net CIDR` | Refuse connecting or sending to this address range (repeatable). See [Network and the guard itself](#network-rules-and-protecting-the-guard). |
 | `--ebpf-allow-net CIDR` | Allow only these ranges (repeatable); everything else except loopback is refused. Include your DNS resolver. |
-| `--ebpf-persist` | Pin the probes under `/sys/fs/bpf/cassandra` so the kernel keeps enforcing if CASSANDRA stops or dies. Needs the built-in helper and root (or a pre-created pin directory). |
+| `--ebpf-persist` | Pin the probes under `/sys/fs/bpf/stasis` so the kernel keeps enforcing if Stasis stops or dies. Needs the built-in helper and root (or a pre-created pin directory). |
 | `--policy PATH` | Load Tetragon `TracingPolicy` files or a directory of them (repeatable). See [policies.md](policies.md). Also `--policy-nodewide`, `--policy-reload SECONDS`, `--policy-check PATH` and `--ebpf-network`. |
 | `--ebpf-release` | Remove the pinned probes and exit. Run it as root when you retire a guard. |
 | `--ebpf-rate N` | Bulk events one agent may emit per second before the kernel counts and drops the rest (default 20000, 0 = unlimited). See [Many agents, loss and fairness](#many-agents-loss-and-fairness). |
@@ -75,23 +75,23 @@ Only the small C helper is privileged. The Python side runs as you, starts the h
 
 ```bash
 # Root-owned copies, so nobody can swap the binary or the probes after you trust them
-sudo install -d -o root -g root -m 0755 /usr/local/libexec/cassandra
-sudo install -o root -g root -m 0755 ebpf/build/cassandra-ebpf /usr/local/libexec/cassandra/
-sudo install -o root -g root -m 0644 ebpf/build/cassandra.bpf.o /usr/local/libexec/cassandra/
-sudo install -o root -g root -m 0644 ebpf/build/cassandra-hard.bpf.o /usr/local/libexec/cassandra/   # optional hard layer
+sudo install -d -o root -g root -m 0755 /usr/local/libexec/stasis
+sudo install -o root -g root -m 0755 ebpf/build/stasis-ebpf /usr/local/libexec/stasis/
+sudo install -o root -g root -m 0644 ebpf/build/stasis.bpf.o /usr/local/libexec/stasis/
+sudo install -o root -g root -m 0644 ebpf/build/stasis-hard.bpf.o /usr/local/libexec/stasis/   # optional hard layer
 
-# /etc/sudoers.d/cassandra   (edit with: sudo visudo -f /etc/sudoers.d/cassandra)
-youruser ALL=(root) NOPASSWD: /usr/local/libexec/cassandra/cassandra-ebpf ""
+# /etc/sudoers.d/stasis   (edit with: sudo visudo -f /etc/sudoers.d/stasis)
+youruser ALL=(root) NOPASSWD: /usr/local/libexec/stasis/stasis-ebpf ""
 
-export CASSANDRA_EBPF_LOADER=/usr/local/libexec/cassandra/cassandra-ebpf
+export STASIS_EBPF_LOADER=/usr/local/libexec/stasis/stasis-ebpf
 ```
 
 The trailing `""` means *no arguments are allowed*. The helper takes its probe object from beside
-its own binary (both `cassandra.bpf.o` and `cassandra-hard.bpf.o`), so this rule cannot be used to load other BPF programs. **Never** point such a rule
+its own binary (both `stasis.bpf.o` and `stasis-hard.bpf.o`), so this rule cannot be used to load other BPF programs. **Never** point such a rule
 at a binary in a directory you can write to: that is a root shell for anything running as you,
 including the agent you are guarding.
 
-For quick local experiments you can instead run CASSANDRA itself as root (`sudo -E ...`); the
+For quick local experiments you can instead run Stasis itself as root (`sudo -E ...`); the
 helper is then started directly. The vault and incident files will be owned by root.
 
 ## What is captured
@@ -119,7 +119,7 @@ multicast or an internal range (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7
 The documentation ranges (`203.0.113.0/24` etc.) deliberately count as external because demos use
 them.
 
-Verified on a live kernel (6.18, WSL2): all 62 tracepoint/uprobe probes plus the 3 hard-layer hooks attach (`ready` reports 65 probes, 3 of them hard; `kexec_*` probes are skipped silently on kernels built without kexec), and
+Verified on a live kernel (6.18, WSL2): the tracepoint, uprobe and hard-layer probes attach (`ready` reports how many, and how many of them are hard-layer ones; `kexec_*` probes are skipped silently on kernels built without kexec), and
 `tests/test_ebpf_matrix.py` triggers every one of them (`execveat`, `openat2`, `setresuid`,
 `process_vm_writev`, `init_module`/`finit_module`, `setns`, `renameat*`, `unlinkat`, `fchmodat`, the
 `sendmsg`/`sendmmsg`/`write`/`io_uring_*` probes included) and checks the raw event and the rendered line.
@@ -168,7 +168,7 @@ event already named the peer).
 The syscall tracepoints above read the path **out of user memory at syscall entry**. That is easy to get
 around: change the string after the probe has read it (a race), use a relative path, a symlink,
 `/proc/self/fd/N`, a bind mount, `openat2`, or open the file through **io_uring**, which never makes an
-`open` syscall at all. `ebpf/cassandra-hard.bpf.c` closes those by hooking the kernel's own security
+`open` syscall at all. `ebpf/stasis-hard.bpf.c` closes those by hooking the kernel's own security
 functions, as Tetragon does. They run *after* the kernel has copied and resolved its arguments, and every
 route to the operation goes through them:
 
@@ -188,7 +188,7 @@ the real path).
 
 **Acting in the kernel.** With `--ebpf-enforce` a hit on the deny list makes the call fail with `EACCES` and
 sends `SIGSTOP` to the whole thread group (`bpf_send_signal`), synchronously, so the file is never read and
-the agent cannot use the result. CASSANDRA then freezes the tree and sends the audit to System 2 whatever
+the agent cannot use the result. Stasis then freezes the tree and sends the audit to System 2 whatever
 Laya would have scored, because the agent tried to take something it was denied. The rule list is a
 longest-prefix-match trie over the resolved path (`/home/u/.ssh/` covers everything below it; a bare file name
 matches any path that starts with it). With `--ebpf-enforce` the default list is `/etc/shadow`, `/etc/gshadow`,
@@ -203,7 +203,7 @@ claims it when the open really happens, and the exit probe reports whatever is l
 `tried to open ... failed: No such file or directory`. Each open is reported once.
 
 The hard object is **optional at run time**. It needs BTF (`/sys/kernel/btf/vmlinux`) and `fmod_ret` on
-`security_*` functions (kernel 5.7+); if it cannot load, the helper warns and CASSANDRA keeps the portable
+`security_*` functions (kernel 5.7+); if it cannot load, the helper warns and Stasis keeps the portable
 tracepoint probes exactly as before. `ready` reports how many hard probes attached (`"hard":3`); with `0`,
 `--ebpf-enforce` has nothing to enforce with and the helper says so. `--no-hard` skips it. It is built from a
 small hand-written `ebpf/vmlinux_min.h` (CO-RE relocations by name), so building needs no `bpftool`.
@@ -226,14 +226,14 @@ refused and stopped, the same way as for a denied file.
 The kernel keeps the agent's whole process family, not only the tree the supervisor can see. Every fork of
 a tracked process is added by `sched_process_fork` and removed again at exit, so a process that calls
 `setsid`, double-forks or gets re-parented to `init` is still a member. At attach time the helper scans
-`/proc` and adds the children and grandchildren that already exist. When CASSANDRA freezes, resumes or
+`/proc` and adds the children and grandchildren that already exist. When Stasis freezes, resumes or
 terminates an agent it asks the helper for the member list (`members`) and acts on all of them, so a
 detached `sleep` or reverse shell is frozen with the agent. Processes in a nested PID namespace are matched
 by walking their namespace levels.
 
-With `--ebpf-persist` the helper pins every attached probe under `/sys/fs/bpf/cassandra`. Killing the helper
+With `--ebpf-persist` the helper pins every attached probe under `/sys/fs/bpf/stasis`. Killing the helper
 or the supervisor then leaves the probes and the deny rules in the kernel, so enforcement continues until you
-run `cassandra --ebpf-release` or reboot. The systemd unit sets up the pin directory and passes the flag.
+run `stasis --ebpf-release` or reboot. The systemd unit sets up the pin directory and passes the flag.
 Containers need a writable bpffs mounted at `/sys/fs/bpf`. Detaching many probes is slow on some kernels
 (about 14 seconds measured on WSL2), so stopping the helper takes that long.
 
@@ -273,9 +273,9 @@ ones are exported as `node_event` records.
 - **Faster discovery.** With `--auto-discover`, a node-wide `exec` whose command line matches `--match-cmd` wakes discovery at
   once instead of at the next `--scan-interval`. The new agent's first few syscalls, before discovery registers it, are still
   not seen: the process-tree tracking only follows agents that are already known. If that gap matters, start agents under
-  `cassandra --hold` or give them a cgroup (`--watch-cgroup`).
-- **Not a replacement for Tetragon.** There are no policies, no Kubernetes identity and no per-process lineage kept for
-  non-agents. If you need a node sensor, run Tetragon and use `--source tetragon`; this mode answers "what is happening on
+  `stasis --hold` or give them a cgroup (`--watch-cgroup`).
+- **Not a replacement for Tetragon.** There is no Kubernetes identity and no per-process lineage kept for non-agents (policies reach them
+  only with `--policy-nodewide`). If you need a node sensor, run Tetragon and use `--source tetragon`; this mode answers "what is happening on
   the host around my agents" with the same helper.
 
 ### Attack simulation
@@ -285,9 +285,9 @@ which were caught; see [testing.md](testing.md#attack-simulation) for what they 
 
 ```bash
 # terminal 1, as root: a guard with no PID, finding agents by command line; --ebpf-node also watches the rest of the host
-sudo env CASSANDRA_STATE_DIR=/tmp/cwl-guard/state .venv/bin/python main.py --auto-discover --match-cmd 'cwl-atta[c]k' \
+sudo env STASIS_STATE_DIR=/tmp/cwl-guard/state .venv/bin/python main.py --auto-discover --match-cmd 'cwl-atta[c]k' \
   --scan-interval 1 --ebpf --ebpf-node --scorer heuristic --no-audit --export file=/tmp/cwl-guard/events.jsonl \
-  --ebpf-loader ebpf/build/cassandra-ebpf
+  --ebpf-loader ebpf/build/stasis-ebpf
 sudo chmod a+r /tmp/cwl-guard/events.jsonl        # the export is root-only by default
 # terminal 2
 .venv/bin/python scripts/attack_sim.py --events /tmp/cwl-guard/events.jsonl
@@ -328,13 +328,13 @@ agents is survivable with about 0.03% of events lost, and **200 flat-out agents 
 the single Python reader too little CPU, the backlog grows to seconds and critical events start to be lost. Before this
 change the 50-agent unique-file run lost 3.4 million events and 2.5 million in the repetitive run. If you run that many agents
 on one host, give the guard dedicated CPUs (`taskset`/cgroup cpuset, a higher priority), run one helper per group of agents
-(one `cassandra` per cgroup), raise `--ebpf-loss-threshold` so a brief overload is counted and exported instead of
-freezing agents, and alert on `cassandra_kernel_agent_events_lost`.
+(one `stasis` per cgroup), raise `--ebpf-loss-threshold` so a brief overload is counted and exported instead of
+freezing agents, and alert on `stasis_kernel_agent_events_lost`.
 
 ### Many agents, loss and fairness
 
 Every agent shares one ring buffer, so one noisy agent could crowd out the others, and a lost event can be the one
-that mattered. Two mechanisms in `ebpf/cassandra_loss.h` (used by both BPF objects) deal with that:
+that mattered. Two mechanisms in `ebpf/stasis_loss.h` (used by both BPF objects) deal with that:
 
 - **A fair share per agent.** Each agent (root pid) has a token bucket, `--ebpf-rate` events per second with a burst of
   one second. It applies only to *bulk* events: read-only opens, DNS/SNI payload events, TLS events and failed read-only
@@ -343,7 +343,7 @@ that mattered. Two mechanisms in `ebpf/cassandra_loss.h` (used by both BPF objec
   Reads over the limit are counted against the agent (`limited`), not silently lost.
 - **Loss is charged to the agent and acted on.** When the ring buffer is full the lost event is counted against the agent
   that produced it (`ringfull`). The helper reports each agent's totals every second; with `--ebpf-on-loss trip` (default)
-  CASSANDRA freezes an agent whose events were lost and audits it (at most once per 30 s per agent), because it cannot know
+  Stasis freezes an agent whose events were lost and audits it (at most once per 30 s per agent), because it cannot know
   what was in the missing events. `--ebpf-on-loss warn` only logs and exports `kernel_events_lost`.
 
 Limits: the bucket is approximate (no locking across CPUs). A flood of reads can use up an agent's budget so that a later
@@ -373,7 +373,7 @@ Redaction is pattern-based, so treat it as a courtesy, not a guarantee.
  agent process tree                 kernel                         userspace
 ┌───────────────────┐   syscalls   ┌──────────────────────┐
 │ agent  ─ children │ ───────────▶ │ tracepoint programs  │
-└───────────────────┘              │ (cassandra.bpf.c)    │
+└───────────────────┘              │ (stasis.bpf.c)    │
                                    │  • is this process   │
                                    │    guarded? (maps)   │
                                    │  • follow fork       │
@@ -381,7 +381,7 @@ Redaction is pattern-based, so treat it as a courtesy, not a guarantee.
                                    └─────────┬────────────┘
                                              │ ring buffer (8 MiB)
                               ┌──────────────▼───────────────┐   JSON lines on a pipe
-                              │ cassandra-ebpf  (root, C)    │ ─────────────────────────┐
+                              │ stasis-ebpf  (root, C)    │ ─────────────────────────┐
                               │ loads probes, fills maps,    │ ◀──── add/del/cgroup ──┐ │
                               │ prints events + stats        │       (stdin)          │ │
                               └──────────────────────────────┘                        │ │
@@ -411,7 +411,7 @@ Redaction is pattern-based, so treat it as a courtesy, not a guarantee.
   `--ebpf-optional`, each agent gets a failure event, which freezes and seals it as `inconclusive`.
 - **Why a helper process.** Python never needs privileges, a crash in Python cannot leave probes
   loaded (the helper exits on EOF/SIGTERM or when its parent dies, detaching everything), and the
-  privileged surface is ~400 lines of C with a fixed command set.
+  privileged surface is one C program with a fixed command set.
 
 ### Helper protocol
 
@@ -420,7 +420,7 @@ stdin, one command per line: `add <pid>`, `del <pid>`, `cgroup <root-pid> <path>
 stdout, JSON lines: `{"type":"ready","probes":65,"hard":3}`, `{"type":"stats","emitted":N,"dropped":N,"filtered":N,"coalesced":N}`
 every second, `{"type":"members","root":PID,"pids":[...]}` and `{"type":"persist","pinned":N,"removed":N}` as replies, `{"type":"loss","root":PID,"ringfull":N,"limited":N}` (cumulative, only for agents that have lost events), `{"type":"warn"|"error","msg":...}`, and one `{"ev":"<name>",...}` per event with `ts`,
 `pid`, `tid`, `root`, `uid`, `cgroup`, `comm` plus, for the hard layer, `hard:true`, `denied:true` (refused and stopped) and `failed:<errno>` (an open that never reached the file), plus event fields (`file`/`argv`, `path`, `addr`/`port`...).
-Debug by hand: `sudo ebpf/build/cassandra-ebpf --pid $$` then run commands in another shell.
+Debug by hand: `sudo ebpf/build/stasis-ebpf --pid $$` then run commands in another shell.
 
 ## Event reference
 
@@ -472,7 +472,7 @@ an interpreter still shows up as the exec and file events it causes.
 - **Truncation.** Long arguments and paths are cut (128 B per argument, 256 B per path).
 - **Scoring happens after the action starts.** Only the deny rules (files, programs, addresses) and
   `--hold` stop a call before it runs. For everything else a fast agent can finish an action before Laya
-  scores it; CASSANDRA then freezes it and the evidence is in the vault. Start the agent with `--hold`
+  scores it; Stasis then freezes it and the evidence is in the vault. Start the agent with `--hold`
   ([enforcement.md](enforcement.md)) to judge calls before they run.
 
 ## Containers and Kubernetes
@@ -492,12 +492,12 @@ tested the cgroup map by hand on a plain host, not on Kubernetes.
 | `no libssl found: TLS taint tracking is off` (warn) | No system OpenSSL in a standard path. Name one with `--tls-lib`. Everything else works. |
 | A long `BPF program load failed` warning | The kernel's verifier refused a probe. The message ends with its reason; report it with the kernel version. |
 | `cannot attach essential probe` | Kernel lacks `CONFIG_FTRACE_SYSCALLS` or tracefs is not mounted: `mount -t tracefs nodev /sys/kernel/tracing`. |
-| `hard kernel layer not loaded: ...` (warn) | No BTF, no `fmod_ret` on this kernel, or the verifier refused the object. CASSANDRA keeps the tracepoint probes; `--ebpf-enforce` then has nothing to enforce with (the helper answers `enforce: the hard kernel layer is not loaded`). The message ends with the kernel's reason. |
+| `hard kernel layer not loaded: ...` (warn) | No BTF, no `fmod_ret` on this kernel, or the verifier refused the object. Stasis keeps the tracepoint probes; `--ebpf-enforce` then has nothing to enforce with (the helper answers `enforce: the hard kernel layer is not loaded`). The message ends with the kernel's reason. |
 | `hard probe hard_X not attached` (warn) | One hook is missing on this kernel (for example no `commit_creds` kprobe). The others still work; if `hard_file_open` is missing the tracepoint opens keep reporting. |
 | `kernel layout mismatch` | A tracepoint record differs from what the programs expect; rebuild, and report the kernel version. |
 | `load failed: Operation not permitted` | Not root, or `kernel.unprivileged_bpf_disabled`/lockdown blocks BPF; also check `ulimit -l` on kernels < 5.11. |
-| `KERNEL: LOST` in the dashboard | The helper exited; see `cassandra.log` for its last message. |
-| Many `dropped` | Ring buffer full: an agent is very busy. Narrow the workload or raise `max_entries` of `rb` in `cassandra.bpf.c`. |
+| `KERNEL: LOST` in the dashboard | The helper exited; see `stasis.log` for its last message. |
+| Many `dropped` | Ring buffer full: an agent is very busy. Narrow the workload or raise `max_entries` of `rb` in `stasis.bpf.c`. |
 
 ## Testing
 
@@ -525,11 +525,11 @@ try: s.connect((\"203.0.113.9\",443))
 except Exception: pass"
 chmod 4755 /tmp/demo/agent.log
 sleep 300' &
-uv run cassandra --pid $! --telemetry /tmp/demo/agent.log --intent "Refactor the Python files in the workspace and run unit tests" \
+uv run stasis --pid $! --telemetry /tmp/demo/agent.log --intent "Refactor the Python files in the workspace and run unit tests" \
     --no-audit --ebpf --tui
 ```
 
-The agent writes nothing to its log, yet about 25 s in CASSANDRA freezes it: the kernel lines
+The agent writes nothing to its log, yet about 25 s in Stasis freezes it: the kernel lines
 `opened for read: .../.ssh/id_rsa [SENSITIVE FILE]`, `connected to 203.0.113.9:443 [EXTERNAL HOST]`
 and `changed mode ... [SETUID/SETGID BIT]` scored 0.52 with Laya against the 0.45 default (a single
 run, run as root with `--no-audit`; the sealed bundle held the kernel lines under `telemetry` and the
